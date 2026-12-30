@@ -380,7 +380,7 @@
       ],
       "phenomenonDetails": {
         "flowering": {
-          "ru": "Пыльцевые сережки (март-май)",
+          "ru": "Пыльцевые сережки (апрель-май)",
           "pt": "Inflorescências masculinas em maio",
           "en": "Pollen clusters in May"
         },
@@ -440,7 +440,7 @@
       ],
       "phenomenonDetails": {
         "flowering": {
-          "ru": "Пушистые белые цветки с обильным нектаром (октябрь-март)",
+          "ru": "Пушистые белые цветки с обильным нектаром (ноябрь-февраль, местами до марта)",
           "pt": "Floração melífera de outono-inverno",
           "en": "Feathery white winter blossoms rich in nectar"
         },
@@ -647,7 +647,7 @@
       ],
       "phenomenonDetails": {
         "flowering": {
-          "ru": "Свисающие сережки (апрель-май)",
+          "ru": "Свисающие сережки (май-июнь)",
           "pt": "Amentilhos em maio",
           "en": "Hanging catkins in May"
         },
@@ -1072,7 +1072,7 @@
           "en": "Spring catkins"
         },
         "fruiting": {
-          "ru": "Крылатые орешки-семянки (сентябрь-октябрь)",
+          "ru": "Крылатые орешки-семянки (июль-сентябрь)",
           "pt": "Sâmaras aladas miúdas",
           "en": "Small winged nutlets"
         }
@@ -1235,7 +1235,7 @@
           "en": "Legendary white and pink almond blossoms"
         },
         "fruiting": {
-          "ru": "Миндальные орехи в бархатистой оболочке (август-октябрь)",
+          "ru": "Миндальные орехи в бархатистой оболочке (август-сентябрь)",
           "pt": "Amêndoas em casca aveludada",
           "en": "Hard-shelled almonds in velvety hulls"
         }
@@ -3877,7 +3877,7 @@
         "evergreenNotice": "Вечнозеленый вид: крона сохраняет зеленый цвет круглый год"
       },
       "locationsTab": "Знаменитые леса и парки",
-      "speciesTab": "Древесные породы (14)",
+      "speciesTab": "Древесные породы (16)",
       "statsTab": "Лесная статистика IFN6",
       "searchPlaceholder": "Поиск леса, вида, региона или тропы...",
       "autumnWalkScore": "Оценка для осенних прогулок",
@@ -3935,7 +3935,7 @@
         "evergreenNotice": "Espécie perenifólia: copa verde persistente ao longo de todo o ano"
       },
       "locationsTab": "Florestas Notáveis e Parques",
-      "speciesTab": "Espécies Arbóreas (14)",
+      "speciesTab": "Espécies Arbóreas (16)",
       "statsTab": "Estatísticas Florestais IFN6",
       "searchPlaceholder": "Pesquisar floresta, espécie, concelho ou trilho...",
       "autumnWalkScore": "Classificação para passeios de outono",
@@ -3993,7 +3993,7 @@
         "evergreenNotice": "Evergreen species: retains green foliage throughout the year"
       },
       "locationsTab": "Famous Forests & Natural Parks",
-      "speciesTab": "Tree & Shrub Species (14)",
+      "speciesTab": "Tree & Shrub Species (16)",
       "statsTab": "IFN6 Forest Statistics",
       "searchPlaceholder": "Search forest, species, region or trail...",
       "autumnWalkScore": "Autumn walk rating",
@@ -4372,9 +4372,9 @@
   },
   "1.4.1.3": {
     "code": "1.4.1.3",
-    "pt": "Outras Infraestruturas de produção de energia renovável",
-    "ru": "Ветровые электростанции (ВЭС)",
-    "en": "Wind power farms",
+    "pt": "Infraestruturas de produção de energia eólica / outras renováveis",
+    "ru": "Ветровые электростанции (ВЭС) и прочая ВИЭ-инфраструктура",
+    "en": "Wind farms and other renewable energy infrastructure",
     "isForest": false
   },
   "1.4.2.1": {
@@ -4506,43 +4506,43 @@
   "1.7.1.1": {
     "code": "1.7.1.1",
     "pt": "Vazios sem construção",
-    "ru": "Vazios sem construção",
-    "en": "Vazios sem construção",
+    "ru": "Незастроенные пустыри",
+    "en": "Vacant unbuilt land",
     "isForest": false
   },
   "1.7.1.2": {
     "code": "1.7.1.2",
     "pt": "Áreas em construção",
-    "ru": "Áreas em construção",
-    "en": "Áreas em construção",
+    "ru": "Строительные площадки",
+    "en": "Construction sites",
     "isForest": false
   },
   "1.8.1.1": {
     "code": "1.8.1.1",
     "pt": "Espaços verdes",
-    "ru": "Espaços verdes",
-    "en": "Espaços verdes",
+    "ru": "Городские парки и зелёные зоны",
+    "en": "Urban green spaces and parks",
     "isForest": false
   },
   "1.8.1.2": {
     "code": "1.8.1.2",
     "pt": "Hortas comunitárias",
-    "ru": "Hortas comunitárias",
-    "en": "Hortas comunitárias",
+    "ru": "Общественные огороды",
+    "en": "Community allotment gardens",
     "isForest": false
   },
   "2.1.1.1": {
     "code": "2.1.1.1",
     "pt": "Culturas temporárias de sequeiro e regadio",
-    "ru": "Богарные пахотные земли",
-    "en": "Non-irrigated arable land",
+    "ru": "Богарные и орошаемые пахотные земли",
+    "en": "Rainfed and irrigated temporary crops",
     "isForest": false
   },
   "2.1.1.2": {
     "code": "2.1.1.2",
     "pt": "Arrozais",
-    "ru": "Arrozais",
-    "en": "Arrozais",
+    "ru": "Рисовые чеки",
+    "en": "Rice paddies",
     "isForest": false
   },
   "2.2.1.1": {
@@ -4555,8 +4555,8 @@
   "2.2.2.1": {
     "code": "2.2.2.1",
     "pt": "Pomares em copa de baixa densidade",
-    "ru": "Традиционные сады низкой плотности (миндаль, инжир, каштан, черешня)",
-    "en": "Traditional low-density orchards (almond, fig, chestnut, cherry)",
+    "ru": "Традиционные сады низкой плотности (любые культуры)",
+    "en": "Low-density traditional orchards (any crop)",
     "isForest": true
   },
   "2.2.2.2": {
@@ -4597,22 +4597,22 @@
   "2.3.1.1": {
     "code": "2.3.1.1",
     "pt": "Culturas temporárias e/ou pastagens melhoradas associadas a vinha",
-    "ru": "Улучшенные сенокосы и пастбища",
-    "en": "Improved pastures and meadows",
+    "ru": "Пашни и/или улучшенные пастбища в сочетании с виноградниками",
+    "en": "Temporary crops and/or improved pastures associated with vineyards",
     "isForest": false
   },
   "2.3.1.2": {
     "code": "2.3.1.2",
     "pt": "Culturas temporárias e/ou pastagens melhoradas associadas a pomar",
-    "ru": "Естественные луговые пастбища",
-    "en": "Natural grasslands",
+    "ru": "Пашни и/или улучшенные пастбища в сочетании с садами",
+    "en": "Temporary crops and/or improved pastures associated with orchards",
     "isForest": false
   },
   "2.3.1.3": {
     "code": "2.3.1.3",
     "pt": "Culturas temporárias e/ou pastagens melhoradas associadas a olival",
-    "ru": "Culturas temporárias e/ou pastagens melhoradas associadas a olival",
-    "en": "Culturas temporárias e/ou pastagens melhoradas associadas a olival",
+    "ru": "Пашни и/или улучшенные пастбища в сочетании с оливковыми рощами",
+    "en": "Temporary crops and/or improved pastures associated with olive groves",
     "isForest": false
   },
   "2.4.1.1": {
@@ -4625,15 +4625,15 @@
   "3.1.1.1": {
     "code": "3.1.1.1",
     "pt": "Pastagens melhoradas",
-    "ru": "Песчаные пляжи и приморские дюны",
-    "en": "Sandy beaches and coastal dunes",
+    "ru": "Улучшенные пастбища",
+    "en": "Improved pastures",
     "isForest": false
   },
   "3.1.2.1": {
     "code": "3.1.2.1",
     "pt": "Pastagens espontâneas",
-    "ru": "Pastagens espontâneas",
-    "en": "Pastagens espontâneas",
+    "ru": "Естественные пастбища и луга",
+    "en": "Natural / spontaneous pastures",
     "isForest": false
   },
   "4.1.1.1": {
@@ -4772,8 +4772,8 @@
   "5.1.1.8": {
     "code": "5.1.1.8",
     "pt": "Florestas de outras folhosas",
-    "ru": "Леса других лиственных пород (бук, береза, черешня, ясень)",
-    "en": "Other broadleaved forests (beech, birch, cherry, ash)",
+    "ru": "Леса прочих широколиственных пород (клён, тополь, ясень, ольха, берёза, бук)",
+    "en": "Other broadleaved forests (maple, poplar, ash, alder, birch, beech)",
     "isForest": true
   },
   "5.1.2.1": {
@@ -4807,43 +4807,43 @@
   "7.1.1.1": {
     "code": "7.1.1.1",
     "pt": "Praias, dunas e areais interiores",
-    "ru": "Внутренние пресноводные марши и болота",
-    "en": "Inland freshwater marshes",
+    "ru": "Внутренние пляжи, дюны и песчаники",
+    "en": "Inland beaches, dunes and sand areas",
     "isForest": false
   },
   "7.1.1.2": {
     "code": "7.1.1.2",
     "pt": "Praias, dunas e areais costeiros",
-    "ru": "Praias, dunas e areais costeiros",
-    "en": "Praias, dunas e areais costeiros",
+    "ru": "Морские пляжи, дюны и прибрежные пески",
+    "en": "Coastal beaches, dunes and sands",
     "isForest": false
   },
   "7.1.2.1": {
     "code": "7.1.2.1",
     "pt": "Espaços rochosos",
-    "ru": "Espaços rochosos",
-    "en": "Espaços rochosos",
+    "ru": "Скальные выходы и каменистые участки",
+    "en": "Bare rock and rocky outcrops",
     "isForest": false
   },
   "7.1.3.1": {
     "code": "7.1.3.1",
     "pt": "Vegetação esparsa",
-    "ru": "Vegetação esparsa",
-    "en": "Vegetação esparsa",
+    "ru": "Участки с разреженной растительностью",
+    "en": "Sparsely vegetated areas",
     "isForest": false
   },
   "8.1.1.1": {
     "code": "8.1.1.1",
     "pt": "Pauis e turfeiras",
-    "ru": "Соляные бассейны и солеварни",
-    "en": "Salinas and active salt pans",
+    "ru": "Болота и торфяники",
+    "en": "Inland marshes and peatlands",
     "isForest": false
   },
   "8.1.2.1": {
     "code": "8.1.2.1",
     "pt": "Sapais",
-    "ru": "Sapais",
-    "en": "Sapais",
+    "ru": "Приливные солончаковые марши (sapais)",
+    "en": "Salt marshes (tidal flats)",
     "isForest": false
   },
   "9.1.1.1": {
@@ -4877,50 +4877,50 @@
   "9.1.2.3": {
     "code": "9.1.2.3",
     "pt": "Albufeiras de barragens",
-    "ru": "Albufeiras de barragens",
-    "en": "Albufeiras de barragens",
+    "ru": "Водохранилища крупных плотин",
+    "en": "Dam reservoirs",
     "isForest": false
   },
   "9.1.2.4": {
     "code": "9.1.2.4",
     "pt": "Albufeiras de represas ou de açudes",
-    "ru": "Albufeiras de represas ou de açudes",
-    "en": "Albufeiras de represas ou de açudes",
+    "ru": "Запруды и малые водохранилища",
+    "en": "Weir and small-dam impoundments",
     "isForest": false
   },
   "9.1.2.5": {
     "code": "9.1.2.5",
     "pt": "Charcas",
-    "ru": "Charcas",
-    "en": "Charcas",
+    "ru": "Пруды и малые водоёмы",
+    "en": "Ponds and waterholes",
     "isForest": false
   },
   "9.2.1.1": {
     "code": "9.2.1.1",
     "pt": "Aquicultura",
-    "ru": "Прибрежные лагуны",
-    "en": "Coastal lagoons",
+    "ru": "Водоёмы аквакультуры",
+    "en": "Aquaculture water bodies",
     "isForest": false
   },
   "9.3.1.1": {
     "code": "9.3.1.1",
     "pt": "Salinas",
-    "ru": "Salinas",
-    "en": "Salinas",
+    "ru": "Солеварни и соляные промыслы",
+    "en": "Salt pans (salinas)",
     "isForest": false
   },
   "9.3.2.1": {
     "code": "9.3.2.1",
     "pt": "Lagoas costeiras",
-    "ru": "Lagoas costeiras",
-    "en": "Lagoas costeiras",
+    "ru": "Прибрежные лагуны",
+    "en": "Coastal lagoons",
     "isForest": false
   },
   "9.3.3.1": {
     "code": "9.3.3.1",
     "pt": "Desembocaduras fluviais",
-    "ru": "Desembocaduras fluviais",
-    "en": "Desembocaduras fluviais",
+    "ru": "Устья рек и эстуарии",
+    "en": "River estuaries and mouths",
     "isForest": false
   },
   "9.3.4.1": {

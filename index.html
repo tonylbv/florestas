@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#081c15">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23081c15' stroke='%2352b788' stroke-width='2'/%3E%3Cpath d='M16 5L9 16h4l-3 7h12l-3-7h4z' fill='%2352b788'/%3E%3Crect x='14.5' y='23' width='3' height='4' fill='%23d97706'/%3E%3C/svg%3E">
   <title>Florestas de Portugal — Guia Fenológico, Distribuição & Rastreador de Outono</title>
   <meta name="description" content="Aplicação interativa trilingue sobre as florestas de Portugal, distribuição de espécies DGT COS 2025, floração e frutificação sazonal e rastreador de folhagem outonal.">
   
@@ -23,12 +24,12 @@
   <!-- Top Header -->
   <header class="app-header">
     <div class="header-brand-wrap">
-      <button class="mobile-toggle-btn" id="btn-toggle-sidebar" aria-label="Toggle menu" title="Menu / Filtros">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+      <button class="mobile-toggle-btn" id="btn-toggle-sidebar" type="button" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar" title="Menu / Filtros">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>
       </button>
 
       <div class="brand-crest">
-        <svg width="34" height="34" viewBox="0 0 40 40" fill="none">
+        <svg width="30" height="30" viewBox="0 0 40 40" fill="none">
           <circle cx="20" cy="20" r="19" stroke="var(--color-primary-light)" stroke-width="1.5" stroke-dasharray="3 3"/>
           <path d="M20 6C15 13 10 17 10 23C10 28.5 14.5 33 20 33C25.5 33 30 28.5 30 23C30 17 25 13 20 6Z" fill="url(#tree-grad)" opacity="0.9"/>
           <path d="M20 10V33M20 18L25 14M20 22L14 18M20 26L26 23M20 28L15 26" stroke="var(--color-parchment-100)" stroke-width="1.6" stroke-linecap="round"/>
@@ -50,11 +51,11 @@
 
     <!-- Forests / Minerals map mode switch -->
     <div class="map-mode-switch" id="map-mode-switch" role="tablist" aria-label="Mapa">
-      <button class="map-mode-btn active" data-map-mode="forests" id="btn-map-forests" role="tab" aria-selected="true">
+      <button class="map-mode-btn active" type="button" data-map-mode="forests" id="btn-map-forests" role="tab" aria-selected="true">
         <span class="map-mode-emoji" aria-hidden="true">🌲</span>
         <span class="map-mode-label" id="txt-map-forests">Florestas</span>
       </button>
-      <button class="map-mode-btn" data-map-mode="minerals" id="btn-map-minerals" role="tab" aria-selected="false">
+      <button class="map-mode-btn" type="button" data-map-mode="minerals" id="btn-map-minerals" role="tab" aria-selected="false">
         <span class="map-mode-emoji" aria-hidden="true">💎</span>
         <span class="map-mode-label" id="txt-map-minerals">Minerais</span>
       </button>
@@ -63,10 +64,9 @@
     <div class="header-actions">
       <!-- Data Authenticity Badge & Modal Trigger -->
       <div class="data-badge-container" id="data-badge">
-        <span class="live-dot" aria-hidden="true"></span>
-        <button id="btn-open-sources" class="btn-sources" title="Ver detalhes metodológicos e fontes oficiais DGT / ICNF / iNaturalist">
+        <button id="btn-open-sources" type="button" class="btn-sources" title="Ver detalhes metodológicos e fontes oficiais DGT / ICNF / iNaturalist">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-          <span id="txt-data-sources">Fontes Oficiais DGT (2016–2026)</span>
+          <span id="txt-data-sources">Fontes DGT</span>
         </button>
       </div>
 
@@ -88,357 +88,379 @@
       <div class="sheet-handle" id="sheet-handle" role="button" tabindex="0" aria-controls="sidebar" aria-expanded="false" aria-label="Filtros">
         <span class="sheet-grip" aria-hidden="true"></span>
       </div>
+
+      <!-- Pinned Compact Time Machine (Forests Mode) -->
+      <section class="date-card-pinned" id="date-card">
+        <div class="date-bar-top">
+          <div class="month-stepper">
+            <button type="button" id="btn-prev-month" class="icon-step-btn" aria-label="Previous month" title="Previous month">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
+            <div class="select-wrapper month-select-wrap">
+              <label for="select-month" id="label-month" class="sr-only">Mês do Ano</label>
+              <select id="select-month" class="custom-select select-month-compact">
+                <option value="1">01 • Janeiro</option>
+                <option value="2">02 • Fevereiro</option>
+                <option value="3">03 • Março</option>
+                <option value="4">04 • Abril</option>
+                <option value="5">05 • Maio</option>
+                <option value="6">06 • Junho</option>
+                <option value="7">07 • Julho</option>
+                <option value="8">08 • Agosto</option>
+                <option value="9">09 • Setembro</option>
+                <option value="10" selected>10 • Outubro</option>
+                <option value="11">11 • Novembro</option>
+                <option value="12">12 • Dezembro</option>
+              </select>
+              <span class="select-arrow" aria-hidden="true">▾</span>
+            </div>
+            <button type="button" id="btn-next-month" class="icon-step-btn" aria-label="Next month" title="Next month">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </button>
+          </div>
+
+          <button type="button" id="btn-reset-today" class="btn-today-pill" title="Hoje">
+            <span id="txt-btn-today">Hoje</span>
+          </button>
+        </div>
+
+        <div class="decade-bar">
+          <div class="decade-segmented" id="decade-segmented" role="group" aria-labelledby="label-decade">
+            <button type="button" class="decade-seg-btn" data-decade="early" aria-pressed="false">1–10</button>
+            <button type="button" class="decade-seg-btn active" data-decade="mid" aria-pressed="true">11–20</button>
+            <button type="button" class="decade-seg-btn" data-decade="late" aria-pressed="false">21–31</button>
+          </div>
+          <label for="select-decade" id="label-decade" class="sr-only">Período / Década</label>
+          <select id="select-decade" class="sr-only" aria-hidden="true" tabindex="-1">
+            <option value="early">Início (dias 1–10)</option>
+            <option value="mid" selected>Meio (dias 11–20)</option>
+            <option value="late">Fim (dias 21–31)</option>
+          </select>
+          <span class="season-inline-tag" id="tag-pheno-mode">Outono 2026</span>
+        </div>
+
+        <!-- Compact Dynamic Season Summary (click to expand full note) -->
+        <button type="button" id="season-summary-banner" class="season-summary-banner" aria-expanded="false">
+          <span class="banner-body">
+            <span class="banner-title" id="banner-season-title">Meados de Outubro em Portugal</span>
+            <span class="banner-desc" id="banner-season-desc">
+              Pico dourado nos castanheiros da Serra da Estrela e Montesinho; floração e frutos vermelhos simultâneos no medronheiro em Monchique.
+            </span>
+          </span>
+          <span class="banner-chevron" aria-hidden="true">▾</span>
+        </button>
+      </section>
+
+      <!-- Unified Primary Sidebar Tabs (Forests Mode) -->
+      <nav class="sidebar-tabs" id="sidebar-tabs" role="tablist" aria-label="Secções">
+        <button type="button" class="sidebar-tab active" id="tab-btn-filters" role="tab" aria-selected="true">
+          <span id="txt-tab-filters">Filtros</span>
+          <span class="tab-badge hidden" id="badge-active-filters">0</span>
+        </button>
+        <button type="button" class="sidebar-tab" id="tab-btn-locations" role="tab" aria-selected="false">
+          <span id="txt-tab-locations">Locais</span>
+          <span class="count-badge" id="count-locations">0</span>
+        </button>
+        <button type="button" class="sidebar-tab" id="tab-btn-species" role="tab" aria-selected="false">
+          <span id="txt-tab-species">Espécies</span>
+          <span class="count-badge" id="count-species">0</span>
+        </button>
+        <button type="button" class="sidebar-tab" id="tab-btn-stats" role="tab" aria-selected="false">
+          <span id="txt-tab-stats">IFN6</span>
+        </button>
+      </nav>
+
+      <!-- Minerals Sticky Head (hidden in forests mode) -->
+      <div class="minerals-sticky-head hidden" id="minerals-sticky-head">
+        <div class="min-toolbar-row">
+          <div class="search-input-wrap min-search-wrap">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="text" id="input-min-search" autocomplete="off">
+            <button id="btn-clear-min-search" class="btn-clear-search hidden" type="button" title="Limpar pesquisa" aria-label="Clear search">✕</button>
+          </div>
+          <div class="select-wrapper min-sort-wrap">
+            <label for="select-min-sort" class="sr-only" id="label-min-sort">Ordenar</label>
+            <select id="select-min-sort" class="custom-select select-sm"></select>
+            <span class="select-arrow" aria-hidden="true">▾</span>
+          </div>
+        </div>
+        <div class="minerals-tabs" id="minerals-tabs" role="tablist" aria-label="Minerais">
+          <button type="button" class="sidebar-tab active" id="tab-min-filters" data-min-tab="filters" role="tab" aria-selected="true">
+            <span id="txt-min-tab-filters">Filtros</span>
+            <span class="tab-badge hidden" id="badge-min-filters">0</span>
+          </button>
+          <button type="button" class="sidebar-tab" id="tab-min-results" data-min-tab="results" role="tab" aria-selected="false">
+            <span id="txt-min-results">Resultados</span>
+            <span class="count-badge" id="count-min-results">0</span>
+          </button>
+        </div>
+      </div>
+
       <div class="sidebar-scrollable">
 
         <!-- Minerals mode panel (hidden in forests mode) -->
         <div class="minerals-panel hidden" id="minerals-panel">
-          <section class="card filter-card" id="minerals-layers-card">
-            <div class="section-title-row">
-              <span class="section-title" id="txt-min-layers-title">Camadas</span>
-              <span class="section-tag">LNEG · OSM</span>
-            </div>
-            <div class="pills-grid" id="min-layer-toggles" role="group"></div>
-          </section>
-
-          <section class="card filter-card" id="minerals-areas-card">
-            <div class="section-title-row">
-              <span class="section-title" id="txt-min-areas-title">Áreas potenciais</span>
-              <span class="section-tag">LNEG 2022</span>
-            </div>
-            <div class="pills-grid" id="min-area-filters" role="group"></div>
-          </section>
-
-          <section class="card filter-card" id="minerals-groups-card">
-            <div class="section-title-row">
-              <span class="section-title" id="txt-min-groups-title">Grupos de substâncias</span>
-              <span class="section-tag">LNEG CRM2023</span>
-            </div>
-            <div class="pills-grid" id="min-substance-filters" role="group"></div>
-            <div class="section-title-row min-subtitle-row">
-              <span class="section-title" id="txt-min-class-title">Classe UE</span>
-            </div>
-            <div class="pills-grid" id="min-group-filters" role="group"></div>
-          </section>
-
-          <section class="card filter-card" id="minerals-substance-card">
-            <div class="date-pickers-row min-sort-row">
-              <div class="field-control">
-                <label for="select-min-sort" class="field-label" id="label-min-sort">Ordenar</label>
-                <div class="select-wrapper">
-                  <select id="select-min-sort" class="custom-select"></select>
-                  <span class="select-arrow">▾</span>
-                </div>
+          <div id="min-panel-filters" class="min-subpanel">
+            <section class="sidebar-section" id="minerals-layers-card">
+              <div class="section-title-row">
+                <span class="section-title" id="txt-min-layers-title">Camadas</span>
+                <span class="section-tag">LNEG · OSM</span>
               </div>
-            </div>
-            <div class="search-input-wrap min-search-wrap">
-              <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-              <input type="text" id="input-min-search" autocomplete="off">
-            </div>
-          </section>
+              <div class="min-layers-grid" id="min-layer-toggles" role="group"></div>
+            </section>
 
-          <section class="sidebar-results">
-            <div class="min-results-header">
-              <span class="section-title" id="txt-min-results">Resultados</span>
-              <span class="count-badge" id="count-min-results">0</span>
-            </div>
+            <section class="sidebar-section" id="minerals-areas-card">
+              <details class="sidebar-accordion" id="details-min-areas" open>
+                <summary class="accordion-summary">
+                  <span class="section-title" id="txt-min-areas-title">Áreas potenciais</span>
+                  <span class="accordion-meta">
+                    <span class="section-tag">LNEG 2022</span>
+                    <span class="accordion-chevron" aria-hidden="true">▾</span>
+                  </span>
+                </summary>
+                <div class="accordion-body">
+                  <div id="min-area-filters" role="group"></div>
+                </div>
+              </details>
+            </section>
+
+            <section class="sidebar-section" id="minerals-groups-card">
+              <div class="section-title-row">
+                <span class="section-title" id="txt-min-groups-title">Substâncias</span>
+                <span class="section-tag">LNEG CRM2023</span>
+              </div>
+              <div class="chips-wrap min-substances-wrap" id="min-substance-filters" role="group"></div>
+              <div class="section-title-row min-subtitle-row">
+                <span class="section-title" id="txt-min-class-title">Classe UE</span>
+              </div>
+              <div class="chips-wrap" id="min-group-filters" role="group"></div>
+            </section>
+          </div>
+
+          <div id="min-panel-results" class="min-subpanel hidden">
             <div class="results-list-container" id="list-minerals"></div>
             <p class="min-source-note" id="txt-min-source-note"></p>
+          </div>
+        </div>
+
+        <!-- Forests Filters Tab Panel -->
+        <div class="panel-filters" id="panel-filters" role="tabpanel" aria-labelledby="tab-btn-filters">
+          <!-- Quick Preset Segmented Bar -->
+          <section class="sidebar-section sidebar-section-tight" id="mode-section" aria-label="Modos de Exploração">
+            <div class="mode-tabs" id="mode-tabs" role="tablist">
+              <button type="button" class="mode-tab active" data-mode="all" role="tab" aria-selected="true" id="tab-mode-all">
+                <span class="mode-emoji" aria-hidden="true">🌲</span>
+                <span class="mode-label" id="txt-mode-all">Todas</span>
+                <span class="mode-sub sr-only" id="txt-mode-all-sub"></span>
+              </button>
+              <button type="button" class="mode-tab" data-mode="autumn_walk" role="tab" aria-selected="false" id="tab-mode-autumn">
+                <span class="mode-emoji" aria-hidden="true">🍂</span>
+                <span class="mode-label" id="txt-mode-autumn">Outono</span>
+                <span class="mode-sub sr-only" id="txt-mode-autumn-sub"></span>
+              </button>
+              <button type="button" class="mode-tab" data-mode="blooming_fruiting" role="tab" aria-selected="false" id="tab-mode-blooming">
+                <span class="mode-emoji" aria-hidden="true">🌸</span>
+                <span class="mode-label" id="txt-mode-blooming">Flor &amp; Fruto</span>
+                <span class="mode-sub sr-only" id="txt-mode-blooming-sub"></span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Forest Type Filter Chips -->
+          <section class="sidebar-section" id="filter-forest-type-card">
+            <div class="section-title-row">
+              <span class="section-title" id="txt-title-forest-type">Tipo de floresta</span>
+              <span class="section-tag" id="tag-icnf-cos">DGT COS</span>
+            </div>
+            <p class="filter-hint" id="txt-filter-hint"></p>
+            <div class="chips-wrap" id="filter-forest-type" role="group" aria-label="Filtrar por tipo florestal">
+              <button type="button" class="forest-filter-btn active" data-type="all" id="btn-forest-all">
+                <span class="color-dot" style="background:#52b788"></span>
+                <span class="pill-name" id="txt-forest-all">Todas</span>
+              </button>
+              <button type="button" class="forest-filter-btn" data-type="eucalyptus" id="btn-forest-euc">
+                <span class="color-dot" style="background:#0284c7"></span>
+                <span class="pill-name" id="txt-forest-eucalyptus">Eucalipto</span>
+              </button>
+              <button type="button" class="forest-filter-btn" data-type="pine" id="btn-forest-pine">
+                <span class="color-dot" style="background:#0f766e"></span>
+                <span class="pill-name" id="txt-forest-pine">Pinhais</span>
+              </button>
+              <button type="button" class="forest-filter-btn" data-type="deciduous" id="btn-forest-deciduous">
+                <span class="color-dot" style="background:#d97706"></span>
+                <span class="pill-name" id="txt-forest-deciduous">Caducifólias</span>
+              </button>
+              <button type="button" class="forest-filter-btn" data-type="montado" id="btn-forest-montado">
+                <span class="color-dot" style="background:#15803d"></span>
+                <span class="pill-name" id="txt-forest-montado">Montado</span>
+              </button>
+              <button type="button" class="forest-filter-btn" data-type="orchard_shrub" id="btn-forest-orchard">
+                <span class="color-dot" style="background:#f472b6"></span>
+                <span class="pill-name" id="txt-forest-orchard">Pomares &amp; alfarroba</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Phenology & Autumn Foliage Status Filter Chips -->
+          <section class="sidebar-section" id="filter-phenology-card">
+            <div class="section-title-row">
+              <span class="section-title" id="txt-title-pheno-filter">Fenologia &amp; folhas</span>
+            </div>
+            <div class="chips-wrap" id="filter-phenology" role="group" aria-label="Filtrar por estado fenológico">
+              <button type="button" class="pheno-filter-btn active" data-pheno="all" id="btn-pheno-all">
+                <span class="pill-emoji" aria-hidden="true">🌐</span>
+                <span class="pill-name" id="txt-pheno-all">Todos</span>
+              </button>
+              <button type="button" class="pheno-filter-btn" data-pheno="flowering" id="btn-pheno-flowering">
+                <span class="pill-emoji" aria-hidden="true">🌸</span>
+                <span class="pill-name" id="txt-pheno-flowering">Floração</span>
+              </button>
+              <button type="button" class="pheno-filter-btn" data-pheno="fruiting" id="btn-pheno-fruiting">
+                <span class="pill-emoji" aria-hidden="true">🌰</span>
+                <span class="pill-name" id="txt-pheno-fruiting">Fruto maduro</span>
+              </button>
+              <button type="button" class="pheno-filter-btn" data-pheno="foliage_yellowing" id="btn-pheno-yellowing">
+                <span class="pill-emoji" aria-hidden="true">🍂</span>
+                <span class="pill-name" id="txt-pheno-yellowing">Folhas douradas</span>
+              </button>
+              <button type="button" class="pheno-filter-btn" data-pheno="foliage_fallen" id="btn-pheno-fallen">
+                <span class="pill-emoji" aria-hidden="true">🪵</span>
+                <span class="pill-name" id="txt-pheno-fallen">Folhas caídas</span>
+              </button>
+              <button type="button" class="pheno-filter-btn" data-pheno="foliage_green" id="btn-pheno-green">
+                <span class="pill-emoji" aria-hidden="true">🌿</span>
+                <span class="pill-name" id="txt-pheno-green">Copa verde</span>
+              </button>
+            </div>
+
+            <div class="filter-summary-row">
+              <p class="filter-summary" id="filter-summary" role="status" aria-live="polite"></p>
+              <div class="filter-summary-actions">
+                <button type="button" id="btn-sidebar-reset-filters" class="btn-link-subtle hidden">Limpar</button>
+                <button type="button" id="btn-jump-places" class="btn-link-accent">Ver locais →</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Active Phenomenon Breakdown Accordion -->
+          <section class="sidebar-section" id="card-active-phenomenon">
+            <details class="sidebar-accordion" id="details-active-pheno" open>
+              <summary class="accordion-summary">
+                <span class="section-title" id="txt-title-active-pheno">Agora na natureza</span>
+                <span class="accordion-meta">
+                  <span class="section-tag" id="tag-active-period">—</span>
+                  <span class="accordion-chevron" aria-hidden="true">▾</span>
+                </span>
+              </summary>
+              <div class="accordion-body">
+                <div class="active-pheno-container" id="container-active-phenomenon">
+                  <div class="active-pheno-loading">
+                    <span class="spinner-sm"></span>
+                    <span id="txt-loading-pheno">A calcular espécies...</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          <!-- Specific Species & Map Layers Accordions -->
+          <section class="sidebar-section sidebar-section-last" id="wms-panel">
+            <details class="sidebar-accordion" id="details-specific-species">
+              <summary class="accordion-summary">
+                <span class="section-title" id="txt-title-species-filter">Isolar espécie</span>
+                <span class="accordion-meta">
+                  <span class="section-tag hidden" id="badge-selected-species"></span>
+                  <span class="accordion-chevron" aria-hidden="true">▾</span>
+                </span>
+              </summary>
+              <div class="accordion-body">
+                <div class="field-control">
+                  <label for="select-specific-species" id="label-specific-species" class="sr-only">Espécie Específica</label>
+                  <div class="select-wrapper">
+                    <select id="select-specific-species" class="custom-select select-sm">
+                      <option value="all">Todas as espécies</option>
+                    </select>
+                    <span class="select-arrow" aria-hidden="true">▾</span>
+                  </div>
+                </div>
+                <div class="quick-species-pills" id="quick-species-pills"></div>
+              </div>
+            </details>
+
+            <details class="sidebar-accordion accordion-spaced" id="details-map-layers">
+              <summary class="accordion-summary">
+                <span class="section-title" id="txt-title-map-layers">Camadas do mapa</span>
+                <span class="accordion-meta">
+                  <span class="section-tag" id="tag-layers-summary">COS 85% · iNat</span>
+                  <span class="accordion-chevron" aria-hidden="true">▾</span>
+                </span>
+              </summary>
+              <div class="accordion-body">
+                <div class="toggles-compact-row">
+                  <div class="control-row-toggle">
+                    <label class="switch-container">
+                      <input type="checkbox" id="toggle-wms-cos" checked aria-describedby="desc-wms-cos">
+                      <span class="slider-round"></span>
+                    </label>
+                    <div class="toggle-text-block">
+                      <label for="toggle-wms-cos" class="toggle-heading" id="label-toggle-cos">Polígonos DGT COS 2025</label>
+                      <span class="toggle-sub" id="desc-wms-cos">Filtro CQL sincronizado em tempo real</span>
+                    </div>
+                  </div>
+
+                  <div class="opacity-control-row">
+                    <label for="range-wms-opacity" class="opacity-label" id="label-wms-opacity">Opacidade COS</label>
+                    <input type="range" id="range-wms-opacity" class="opacity-slider" min="20" max="100" step="5" value="85">
+                    <span class="opacity-val mono" id="val-wms-opacity">85%</span>
+                  </div>
+
+                  <div class="control-row-toggle">
+                    <label class="switch-container">
+                      <input type="checkbox" id="toggle-wms-cpv" aria-describedby="desc-wms-cpv">
+                      <span class="slider-round"></span>
+                    </label>
+                    <div class="toggle-text-block">
+                      <label for="toggle-wms-cpv" class="toggle-heading" id="label-toggle-cpv">Perdas DGT CPV (2025–2026)</label>
+                      <span class="toggle-sub" id="desc-wms-cpv">Deteção mensal por satélite (DRFloresta:CPV)</span>
+                    </div>
+                  </div>
+
+                  <div class="control-row-toggle">
+                    <label class="switch-container">
+                      <input type="checkbox" id="toggle-inat-live" checked aria-describedby="desc-inat-live">
+                      <span class="slider-round"></span>
+                    </label>
+                    <div class="toggle-text-block">
+                      <label for="toggle-inat-live" class="toggle-heading" id="label-toggle-inat">iNaturalist Observações Vivas</label>
+                      <span class="toggle-sub" id="desc-inat-live">Registos de campo validados (2016–2026)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
           </section>
         </div>
 
-        <!-- Season / Date Time-Machine Card -->
-        <section class="card date-card" id="date-card">
-          <div class="card-header-flex">
-            <label id="label-date-selector" class="card-title-label">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-              <span id="txt-date-label">Máquina do Tempo: Época & Fenologia</span>
-            </label>
-            <button id="btn-reset-today" class="btn-pill-action" title="Repor para a data de hoje (16 de Outubro)">
-              <span class="btn-dot"></span>
-              <span id="txt-btn-today">Hoje (16 Out)</span>
-            </button>
+        <!-- Search & Browse Results (Places / Species / Stats tabs) -->
+        <section class="sidebar-results hidden" id="sidebar-results">
+          <div class="search-input-wrap" id="forest-search-wrap">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="text" id="input-search" placeholder="Pesquisar serras, matas, castanheiros..." autocomplete="off">
+            <button id="btn-clear-search" class="btn-clear-search hidden" type="button" title="Limpar pesquisa" aria-label="Limpar pesquisa">✕</button>
           </div>
 
-          <div class="date-pickers-row">
-            <div class="field-control">
-              <label for="select-month" id="label-month" class="field-label">Mês do Ano</label>
-              <div class="select-wrapper">
-                <select id="select-month" class="custom-select">
-                  <option value="1">01 • Janeiro (Janeiro)</option>
-                  <option value="2">02 • Fevereiro (Fevereiro)</option>
-                  <option value="3">03 • Março (Março)</option>
-                  <option value="4">04 • Abril (Abril)</option>
-                  <option value="5">05 • Maio (Maio)</option>
-                  <option value="6">06 • Junho (Junho)</option>
-                  <option value="7">07 • Julho (Julho)</option>
-                  <option value="8">08 • Agosto (Agosto)</option>
-                  <option value="9">09 • Setembro (Setembro)</option>
-                  <option value="10" selected>10 • Outubro (Outubro)</option>
-                  <option value="11">11 • Novembro (Novembro)</option>
-                  <option value="12">12 • Dezembro (Dezembro)</option>
-                </select>
-                <span class="select-arrow">▾</span>
-              </div>
-            </div>
-
-            <div class="field-control">
-              <label for="select-decade" id="label-decade" class="field-label">Período / Década</label>
-              <div class="select-wrapper">
-                <select id="select-decade" class="custom-select">
-                  <option value="early">Início (dias 1–10)</option>
-                  <option value="mid" selected>Meio (dias 11–20)</option>
-                  <option value="late">Fim (dias 21–31)</option>
-                </select>
-                <span class="select-arrow">▾</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Dynamic Season Summary Banner -->
-          <div id="season-summary-banner" class="season-summary-banner" role="status" aria-live="polite">
-            <div class="banner-icon">🍂</div>
-            <div class="banner-body">
-              <div class="banner-title" id="banner-season-title">Meados de Outubro em Portugal</div>
-              <p class="banner-desc" id="banner-season-desc">
-                Pico dourado nos castanheiros da Serra da Estrela e Montesinho; floração e frutos vermelhos simultâneos no medronheiro em Monchique; queda de bolota no montado de sobreiro.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <!-- Quick Mode / Walk Finder Tabs -->
-        <section class="mode-section" aria-label="Modos de Exploração">
-          <div class="mode-tabs" id="mode-tabs" role="tablist">
-            <button class="mode-tab active" data-mode="all" role="tab" aria-selected="true" id="tab-mode-all">
-              <span class="mode-emoji">🌲</span>
-              <span class="mode-label" id="txt-mode-all">Visão Geral</span>
-              <span class="mode-sub" id="txt-mode-all-sub"></span>
-            </button>
-            <button class="mode-tab" data-mode="autumn_walk" role="tab" aria-selected="false" id="tab-mode-autumn">
-              <span class="mode-emoji">🍂</span>
-              <span class="mode-label" id="txt-mode-autumn">Trilhos de Outono</span>
-              <span class="mode-sub" id="txt-mode-autumn-sub"></span>
-            </button>
-            <button class="mode-tab" data-mode="blooming_fruiting" role="tab" aria-selected="false" id="tab-mode-blooming">
-              <span class="mode-emoji">🌸🌰</span>
-              <span class="mode-label" id="txt-mode-blooming">Flor & Fruto</span>
-              <span class="mode-sub" id="txt-mode-blooming-sub"></span>
-            </button>
-          </div>
-        </section>
-
-        <!-- Forest Type Filter Section -->
-        <section class="card filter-card" id="filter-forest-type-card">
-          <div class="section-title-row">
-            <span class="section-title" id="txt-title-forest-type">Tipos de Floresta em Portugal</span>
-            <span class="section-tag" id="tag-icnf-cos">DGT COS / ICNF</span>
-          </div>
-
-          <p class="filter-hint" id="txt-filter-hint"></p>
-          <div class="pills-grid" id="filter-forest-type" role="group" aria-label="Filtrar por tipo florestal">
-            <button class="forest-filter-btn active" data-type="all" id="btn-forest-all">
-              <span class="color-dot" style="background:#52b788"></span>
-              <span class="pill-name" id="txt-forest-all">Todas as Florestas</span>
-            </button>
-            <button class="forest-filter-btn" data-type="eucalyptus" id="btn-forest-euc">
-              <span class="color-dot" style="background:#0284c7"></span>
-              <span class="pill-name" id="txt-forest-eucalyptus">Eucaliptais (845 mil ha)</span>
-            </button>
-            <button class="forest-filter-btn" data-type="pine" id="btn-forest-pine">
-              <span class="color-dot" style="background:#0f766e"></span>
-              <span class="pill-name" id="txt-forest-pine">Pinhais & Resinosas (890 mil ha)</span>
-            </button>
-            <button class="forest-filter-btn" data-type="deciduous" id="btn-forest-deciduous">
-              <span class="color-dot" style="background:#d97706"></span>
-              <span class="pill-name" id="txt-forest-deciduous">Folhosas caducifólias (carvalhos, castanheiros, bordos, choupos…)</span>
-            </button>
-            <button class="forest-filter-btn" data-type="montado" id="btn-forest-montado">
-              <span class="color-dot" style="background:#15803d"></span>
-              <span class="pill-name" id="txt-forest-montado">Montado (Sobreiro & Azinheira - 1M ha)</span>
-            </button>
-            <button class="forest-filter-btn" data-type="orchard_shrub" id="btn-forest-orchard">
-              <span class="color-dot" style="background:#f472b6"></span>
-              <span class="pill-name" id="txt-forest-orchard">Pomares (incl. amendoal) &amp; Alfarrobais</span>
-            </button>
-          </div>
-        </section>
-
-        <!-- Phenology & Autumn Foliage Status Filter Section -->
-        <section class="card filter-card" id="filter-phenology-card">
-          <div class="section-title-row">
-            <span class="section-title" id="txt-title-pheno-filter">Fenologia & Estado das Folhas</span>
-            <span class="section-tag" id="tag-pheno-mode">Outono 2026</span>
-          </div>
-
-          <div class="pills-grid" id="filter-phenology" role="group" aria-label="Filtrar por estado fenológico">
-            <button class="pheno-filter-btn active" data-pheno="all" id="btn-pheno-all">
-              <span class="pill-emoji">🌐</span>
-              <span class="pill-name" id="txt-pheno-all">Todos os Estados</span>
-            </button>
-            <button class="pheno-filter-btn" data-pheno="flowering" id="btn-pheno-flowering">
-              <span class="pill-emoji">🌸</span>
-              <span class="pill-name" id="txt-pheno-flowering">Floração Ativa</span>
-            </button>
-            <button class="pheno-filter-btn" data-pheno="fruiting" id="btn-pheno-fruiting">
-              <span class="pill-emoji">🌰</span>
-              <span class="pill-name" id="txt-pheno-fruiting">Fruto Maduro (Castanha/Medronho/Bolota)</span>
-            </button>
-            <button class="pheno-filter-btn" data-pheno="foliage_yellowing" id="btn-pheno-yellowing">
-              <span class="pill-emoji">🍂</span>
-              <span class="pill-name" id="txt-pheno-yellowing">Folhas Amarelas / Douradas (Pico de Passeio)</span>
-            </button>
-            <button class="pheno-filter-btn" data-pheno="foliage_fallen" id="btn-pheno-fallen">
-              <span class="pill-emoji">🪵</span>
-              <span class="pill-name" id="txt-pheno-fallen">Folhas Caídas (Inverno / Ramos Despidos)</span>
-            </button>
-            <button class="pheno-filter-btn" data-pheno="foliage_green" id="btn-pheno-green">
-              <span class="pill-emoji">🌿</span>
-              <span class="pill-name" id="txt-pheno-green">Copa Verde / Perenifólia</span>
-            </button>
-          </div>
-          <p class="filter-summary" id="filter-summary" role="status" aria-live="polite"></p>
-        </section>
-
-        <!-- Active Phenomenon Breakdown Card (What is Blooming, Fruiting, Yellowing right now) -->
-        <section class="card active-phenomenon-card" id="card-active-phenomenon">
-          <div class="section-title-row">
-            <span class="section-title" id="txt-title-active-pheno">O Que Está a Acontecer Agora (Clique para Isolar no Mapa)</span>
-            <span class="section-tag" id="tag-active-period">16 Out</span>
-          </div>
-          <div class="active-pheno-container" id="container-active-phenomenon">
-            <!-- Dynamically populated by app.js with exact species pills and descriptions -->
-            <div class="active-pheno-loading">
-              <span class="spinner-sm"></span>
-              <span id="txt-loading-pheno">A calcular espécies em floração, fruto e folhagem...</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Specific Tree & Shrub Species Filter Section (Replaces old WMS dropdown/slider) -->
-        <section class="card species-filter-card" id="wms-panel">
-          <div class="section-title-row">
-            <div class="title-with-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg>
-              <span class="section-title" id="txt-title-species-filter">Filtrar por Espécie Arbórea (DGT COS 2025)</span>
-            </div>
-            <span class="status-pill-official">DGT COS 2025</span>
-          </div>
-
-          <!-- Specific species selector dropdown -->
-          <div class="field-control nested-control-none">
-            <label for="select-specific-species" id="label-specific-species" class="field-label-sm">Espécie Específica (Polígonos WMS Oficiais)</label>
-            <div class="select-wrapper">
-              <select id="select-specific-species" class="custom-select select-sm">
-                <option value="all">Todas as espécies (conforme o tipo florestal selecionado)</option>
-                <!-- Populated dynamically with all 16 species -->
-              </select>
-              <span class="select-arrow">▾</span>
-            </div>
-          </div>
-
-          <!-- Quick species pills row for instant one-click WMS filtering -->
-          <div class="quick-species-pills" id="quick-species-pills">
-            <!-- Clickable pills for fast selection -->
-          </div>
-
-          <!-- Clean Map Layer Toggles -->
-          <div class="toggles-compact-row">
-            <div class="control-row-toggle">
-              <label class="switch-container">
-                <input type="checkbox" id="toggle-wms-cos" checked aria-describedby="desc-wms-cos">
-                <span class="slider-round"></span>
-              </label>
-              <div class="toggle-text-block">
-                <label for="toggle-wms-cos" class="toggle-heading" id="label-toggle-cos">Polígonos Oficiais DGT COS 2025</label>
-                <span class="toggle-sub" id="desc-wms-cos">Filtro CQL sincronizado em tempo real</span>
-              </div>
-            </div>
-
-            <div class="control-row-toggle">
-              <label class="switch-container">
-                <input type="checkbox" id="toggle-inat-live" checked aria-describedby="desc-inat-live">
-                <span class="slider-round"></span>
-              </label>
-              <div class="toggle-text-block">
-                <label for="toggle-inat-live" class="toggle-heading" id="label-toggle-inat">iNaturalist Observações Vivas</label>
-                <span class="toggle-sub" id="desc-inat-live">Registos de campo validados (2016–2026)</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Search & Filtered Locations / Species Tabs -->
-        <section class="sidebar-results" id="sidebar-results">
-          <!-- Search input -->
-          <div class="search-input-wrap">
-            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <input type="text" id="input-search" placeholder="Pesquisar serras, matas, castanheiros, medronho..." autocomplete="off">
-            <button id="btn-clear-search" class="btn-clear-search" title="Limpar pesquisa" aria-label="Limpar pesquisa">✕</button>
-          </div>
-
-          <!-- Results Tab Navigation -->
-          <div class="results-subtabs" role="tablist">
-            <button class="subtab-btn active" id="tab-btn-locations" role="tab" aria-selected="true">
-              <span id="txt-tab-locations">Florestas & Trilhos</span>
-              <span class="count-badge" id="count-locations">0</span>
-            </button>
-            <button class="subtab-btn" id="tab-btn-species" role="tab" aria-selected="false">
-              <span id="txt-tab-species">Guia de Espécies</span>
-              <span class="count-badge" id="count-species">0</span>
-            </button>
-            <button class="subtab-btn" id="tab-btn-stats" role="tab" aria-selected="false">
-              <span id="txt-tab-stats">Estatísticas ICNF</span>
-            </button>
-          </div>
-
-          <!-- Tab Panels -->
           <div class="tab-panels-wrap">
-            <!-- Locations List -->
             <div class="results-list-container" id="list-locations" role="tabpanel" aria-labelledby="tab-btn-locations">
-              <!-- Location cards will be dynamically rendered by app.js -->
               <div class="list-placeholder">
                 <div class="spinner-sm"></div>
-                <p id="txt-loading-locations">A carregar florestas e percursos de outono...</p>
+                <p id="txt-loading-locations">A carregar florestas e percursos...</p>
               </div>
             </div>
 
-            <!-- Species Guide List (hidden by default) -->
-            <div class="results-list-container hidden" id="list-species" role="tabpanel" aria-labelledby="tab-btn-species">
-              <!-- Species cards will be dynamically rendered by app.js -->
-            </div>
+            <div class="results-list-container hidden" id="list-species" role="tabpanel" aria-labelledby="tab-btn-species"></div>
 
-            <!-- ICNF IFN6 National Statistics Panel (hidden by default) -->
             <div class="results-list-container hidden" id="panel-stats" role="tabpanel" aria-labelledby="tab-btn-stats">
-              <div class="stats-panel-content" id="stats-content">
-                <!-- Rich statistical overview cards populated by app.js or static baseline -->
-                <div class="stats-card">
-                  <div class="stats-card-header">
-                    <span class="stats-card-title" id="stat-ifn6-title">Inventário Florestal Nacional (IFN6)</span>
-                    <span class="stats-badge">ICNF 2019 / DGT 2025</span>
-                  </div>
-                  <p class="stats-card-desc" id="stat-ifn6-desc">
-                    Portugal possui 3,2 milhões de hectares de floresta (36% do território continental), complementados por 2,6 milhões de ha de matos e pastagens.
-                  </p>
-                  <div class="stats-metrics-grid">
-                    <div class="stat-metric-box">
-                      <span class="metric-val">36%</span>
-                      <span class="metric-lbl" id="stat-lbl-forest-cover">Área Florestal de Portugal Continental</span>
-                    </div>
-                    <div class="stat-metric-box">
-                      <span class="metric-val">845k ha</span>
-                      <span class="metric-lbl" id="stat-lbl-euc">Eucaliptais (26% da floresta)</span>
-                    </div>
-                    <div class="stat-metric-box">
-                      <span class="metric-val">715k ha</span>
-                      <span class="metric-lbl" id="stat-lbl-cork">Montados de Sobreiro (23%)</span>
-                    </div>
-                    <div class="stat-metric-box">
-                      <span class="metric-val">714k ha</span>
-                      <span class="metric-lbl" id="stat-lbl-pine">Pinheiro-bravo & manso (22%)</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <div class="stats-panel-content" id="stats-content"></div>
             </div>
           </div>
         </section>
@@ -451,58 +473,47 @@
       <!-- Leaflet Map Container -->
       <div id="map" class="map-canvas"></div>
 
-      <!-- Floating Top-Right Map Status Bar -->
-      <div class="map-status-bar" id="map-status-bar" role="status" aria-live="polite">
+      <!-- Compact Top-Right Map Toolbar -->
+      <div class="map-status-bar" id="map-status-bar">
         <div class="status-bar-pill">
-          <!-- Marker Visibility Toggle Button -->
-          <button class="status-pill-btn active" id="btn-toggle-markers" title="Ligar/desligar marcadores (para ver apenas os polígonos florestais DGT)">
-            <span class="btn-dot-live"></span>
-            <span id="txt-btn-markers">Marcadores: LIGADOS</span>
+          <button type="button" class="status-pill-btn active" id="btn-toggle-markers" title="Ligar/desligar marcadores">
+            <span class="btn-dot-live" aria-hidden="true"></span>
+            <span id="txt-btn-markers">Marcadores</span>
           </button>
 
-          <div class="divider-v"></div>
-
-          <!-- Base Map Switcher -->
-          <button class="status-pill-btn" id="btn-cycle-basemap" title="Mudar mapa de base (Esri Dark Canvas / OpenStreetMap / Esri Satélite)">
-            <span id="txt-btn-basemap">🗺️ Esri Dark Gray</span>
+          <button type="button" class="status-pill-btn" id="btn-cycle-basemap" title="Mudar mapa de base">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+            <span id="txt-btn-basemap">Dark</span>
           </button>
 
-          <div class="divider-v"></div>
-
-          <div class="wms-active-indicator">
-            <span class="dot-radar"></span>
-            <span class="wms-current-layer" id="txt-active-wms">DGT COS 2025 v1</span>
-          </div>
-
-          <div class="divider-v"></div>
-
-          <div class="inat-live-indicator" id="inat-status">
-            <span class="inat-dot"></span>
-            <span class="inat-text" id="txt-inat-status">iNaturalist: Ativo</span>
-          </div>
-
-          <div class="divider-v"></div>
-
-          <div class="map-hint-text" id="map-hint-instruction">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 14 14"></polyline></svg>
-            <span id="txt-map-hint">Clique no mapa para consultar a parcela DGT COS 2025</span>
-          </div>
+          <button type="button" class="status-pill-btn inat-live-indicator active" id="inat-status" title="iNaturalist">
+            <span class="inat-dot" aria-hidden="true"></span>
+            <span class="inat-text" id="txt-inat-status">iNat</span>
+          </button>
         </div>
       </div>
 
-      <!-- Floating Active Layer & Phenomenon Explainer Banner -->
-      <div class="active-layer-explainer" id="active-layer-explainer" role="status" aria-live="polite">
-        <div class="explainer-icon" id="explainer-icon">🌲</div>
+      <!-- Compact Expandable Active Layer Explainer -->
+      <div class="active-layer-explainer" id="active-layer-explainer" role="status" aria-live="polite" tabindex="0">
+        <span class="explainer-icon" id="explainer-icon" aria-hidden="true">🌲</span>
         <div class="explainer-body">
           <div class="explainer-title-row">
-            <span class="explainer-title" id="explainer-title">Todas as Florestas de Portugal (DGT COS 2025)</span>
-            <span class="explainer-badge" id="explainer-badge">WMS Oficial</span>
+            <span class="explainer-title" id="explainer-title">Todas as Florestas de Portugal</span>
+            <span class="explainer-badge" id="explainer-badge">DGT COS 2025</span>
+            <span class="explainer-chevron" aria-hidden="true">▾</span>
           </div>
           <p class="explainer-desc" id="explainer-desc">
-            Apresenta o coberto florestal oficial de Portugal Continental (~3,2M ha). Clique em qualquer ponto para consultar a parcela de solo.
+            Apresenta o coberto florestal oficial de Portugal Continental (~3,2M ha). Clique em qualquer ponto para consultar a parcela.
           </p>
+          <button class="explainer-action-btn hidden" id="btn-explainer-action" type="button"></button>
         </div>
-        <button class="explainer-reset-btn hidden" id="btn-reset-filters" title="Limpar filtros e repor visão geral" aria-label="Limpar filtros">✕</button>
+        <button class="explainer-reset-btn hidden" id="btn-reset-filters" type="button" title="Limpar filtros" aria-label="Limpar filtros">✕</button>
+      </div>
+
+      <!-- Subtle Dismissible Bottom-Center Parcel Click Hint -->
+      <div class="map-hint-pill" id="map-hint-instruction">
+        <span id="txt-map-hint">Clique no mapa para consultar a parcela DGT COS 2025</span>
+        <button type="button" class="hint-dismiss-btn" id="btn-dismiss-hint" aria-label="Dismiss hint">✕</button>
       </div>
 
       <!-- Floating Bottom-Left Interactive Legend -->
@@ -545,11 +556,10 @@
           <div class="legend-group">
             <div class="legend-group-title" id="txt-legend-cos">Cores Oficiais WMS DGT COS 2025 v1</div>
             <div class="legend-cos-bar" title="Classificação COS Nível 4">
-              <span class="cos-chip cos-forest-euc" title="Florestas de Eucalipto">Eucaliptal</span>
-              <span class="cos-chip cos-forest-pine" title="Florestas de Pinheiro">Pinhal</span>
-              <span class="cos-chip cos-forest-oak" title="Carvalhais e Folhosas Caducifólias">Carvalhal</span>
-              <span class="cos-chip cos-forest-montado" title="Montados de Sobreiro e Azinheira">Montado</span>
-              <span class="cos-chip cos-forest-shrub" title="Matos e Pomares">Matos</span>
+              <span class="cos-chip cos-wms-broadleaf" id="leg-cos-broadleaf" title="Florestas de folhosas (5.1.1.x: sobreiro, carvalhos, castanheiro, eucalipto…)">Folhosas</span>
+              <span class="cos-chip cos-wms-conifer" id="leg-cos-conifer" title="Florestas de resinosas (5.1.2.x: pinheiro-bravo, pinheiro-manso…)">Resinosas</span>
+              <span class="cos-chip cos-wms-montado" id="leg-cos-montado" title="Sistemas agroflorestais / silvopastoris (4.x.x.x)">Agroflorestal</span>
+              <span class="cos-chip cos-wms-orchard" id="leg-cos-orchard" title="Pomares em copa de baixa densidade (2.2.2.1)">Pomar</span>
             </div>
           </div>
         </div>
@@ -621,15 +631,31 @@
         <article class="source-card">
           <div class="source-card-header">
             <span class="source-tag dgt">DGT • Direção-Geral do Território</span>
-            <span class="source-year">2023 – 2025 v1 (Mais Recente)</span>
+            <span class="source-year">2023 – 2025 v1</span>
           </div>
-          <h3 class="source-name">Carta de Ocupação do Solo (COS 2025 v1 & COS 2023)</h3>
+          <h3 class="source-name" id="src-title-cos">Carta de Ocupação do Solo (COS 2025 v1 &amp; COS 2023)</h3>
           <p class="source-desc" id="desc-dgt-cos">
-            Serviço WMS oficial nacional (<code>https://snig.dgterritorio.gov.pt/wms/cos</code>) que mapeia a ocupação do solo de Portugal Continental com base em imagens orbitais Sentinel-2 (resolução 10 metros). A classificação de nível 4 distingue minuciosamente eucaliptais (puros e mistos), pinhais bravos e mansos, sobreirais, azinhais, castanheiros e carvalhais caducifólios.
+            Serviço WMS oficial nacional (<code>https://geo2.dgterritorio.gov.pt/geoserver/ows</code>) que mapeia a ocupação do solo de Portugal Continental com base em imagens orbitais Sentinel-2 (resolução 10 metros). A classificação de nível 4 distingue eucaliptais, pinhais bravos e mansos, sobreirais, azinhais, castanheiros e carvalhais caducifólios.
           </p>
           <div class="source-meta-row">
-            <span class="meta-item">Camada: <code>COS-S2:cos2025v1-s2</code></span>
-            <span class="meta-item">Projeção: EPSG:4326 / EPSG:3857 / EPSG:3763</span>
+            <span class="meta-item"><span id="lbl-src-endpoint">Endpoint</span>: <code>https://geo2.dgterritorio.gov.pt/geoserver/ows</code></span>
+            <span class="meta-item"><span id="lbl-src-layer">Camada</span>: <code>COS-S2:cos2025v1-s2</code></span>
+            <span class="meta-item"><span id="lbl-src-proj">Projeção</span>: EPSG:4326 / EPSG:3857</span>
+          </div>
+        </article>
+
+        <!-- Section: DGT CPV 2025-2026 -->
+        <article class="source-card">
+          <div class="source-card-header">
+            <span class="source-tag dgt">DGT • DRFloresta</span>
+            <span class="source-year">2025–2026</span>
+          </div>
+          <h3 class="source-name" id="src-title-cpv">Cartografia de Perdas de Vegetação (CPV 2025–2026)</h3>
+          <p class="source-desc" id="desc-dgt-cpv">
+            Monitorização contínua por satélite das perdas de coberto vegetal e áreas ardidas no ano hidrológico 2025–2026. Camada opcional disponível nos controlos do painel lateral.
+          </p>
+          <div class="source-meta-row">
+            <span class="meta-item"><span id="lbl-src-layer-cpv">Camada</span>: <code>DRFloresta:CPV</code></span>
           </div>
         </article>
 
@@ -637,11 +663,11 @@
         <article class="source-card">
           <div class="source-card-header">
             <span class="source-tag icnf">ICNF • Instituto da Conservação da Natureza</span>
-            <span class="source-year">IFN6 2019 + Estatísticas Florestais 2024</span>
+            <span class="source-year">IFN6 2019</span>
           </div>
-          <h3 class="source-name">6.º Inventário Florestal Nacional (IFN6)</h3>
+          <h3 class="source-name" id="src-title-ifn6">6.º Inventário Florestal Nacional (IFN6)</h3>
           <p class="source-desc" id="desc-icnf-ifn6">
-            Inventário de referência nacional da estrutura das florestas portuguesas. Fornece dados fidedignos sobre a distribuição de área: Eucaliptais (845.000 ha / 26%), Sobreiro (715.000 ha / 23%), Pinheiro-bravo (714.000 ha / 22%), Azinheira (350.000 ha / 11%), e Carvalhos/Castanheiros caducifólios (180.000 ha / 6%).
+            Estatísticas florestais oficiais de Portugal Continental: áreas por espécie, volumetria e estrutura dos povoamentos florestais.
           </p>
         </article>
 
@@ -649,23 +675,47 @@
         <article class="source-card">
           <div class="source-card-header">
             <span class="source-tag inat">iNaturalist API v1</span>
-            <span class="source-year">Observações Vivas 2016–2026</span>
+            <span class="source-year">2016–2026</span>
           </div>
-          <h3 class="source-name">Rede de Ciência Cidadã & Flora-On</h3>
+          <h3 class="source-name" id="src-title-inat">Rede de Ciência Cidadã &amp; Flora-On</h3>
           <p class="source-desc" id="desc-inat-api">
-            Integração em tempo real com a API pública do iNaturalist para Portugal continental (place_id 7122). Apresenta fotografias e registos georreferenciados de grau de investigação (Research Grade) das espécies arbóreas e arbustivas, permitindo verificar em direto as árvores a florir e a frutificar nos trilhos.
+            Integração em tempo real com a API pública do iNaturalist para Portugal Continental (place_id 7122). Apresenta fotografias e registos georreferenciados de grau de investigação (Research Grade).
           </p>
         </article>
 
         <!-- Section: Autumn Foliage Phenology Model -->
         <article class="source-card">
           <div class="source-card-header">
-            <span class="source-tag pheno">Modelo Fenológico</span>
-            <span class="source-year">Calibração Bioclimática</span>
+            <span class="source-tag pheno" id="tag-src-pheno">Modelo Fenológico</span>
+            <span class="source-year" id="yr-src-pheno">Calibração Bioclimática</span>
           </div>
-          <h3 class="source-name">Rastreador de Folhagem Outonal & Floração Sazonal</h3>
+          <h3 class="source-name" id="src-title-pheno">Rastreador de Folhagem Outonal &amp; Floração Sazonal</h3>
           <p class="source-desc" id="desc-pheno-model">
-            O estado foliar das espécies caducifólias (Castanheiro, Carvalho-negral, Carvalho-alvarinho, Pilriteiro, Faia) é calculado em função da altitude da serra e da época do mês. O pico de amarelecimento / ouro ("Pico de Passeio") ocorre primeiro nas altas altitudes do Norte e Centro (Montesinho, Estrela, Peneda-Gerês em outubro) e desce para vales e áreas mais a sul até meados de novembro, antes da queda definitiva das folhas.
+            O estado da folhagem de outono é calculado com base em calendários fenológicos altimétricos e regionais (ICNF / Flora-On / IPMA) e verificado através de observações georreferenciadas do iNaturalist.
+          </p>
+        </article>
+
+        <!-- Section: LNEG Minerals -->
+        <article class="source-card">
+          <div class="source-card-header">
+            <span class="source-tag dgt">LNEG • CC BY 4.0</span>
+            <span class="source-year">2022–2023</span>
+          </div>
+          <h3 class="source-name" id="src-title-lneg">LNEG CRM2023 / SIORMINP, Áreas Potenciais &amp; Grutas MCE</h3>
+          <p class="source-desc" id="desc-lneg">
+            No modo Minerais: ocorrências de matérias-primas críticas e estratégicas da UE (CRM2023), zonas potenciais de recursos minerais (2022, apenas potencial geológico) e inventário de algares/grutas do Maciço Calcário Estremenho.
+          </p>
+        </article>
+
+        <!-- Section: OpenStreetMap -->
+        <article class="source-card">
+          <div class="source-card-header">
+            <span class="source-tag pheno">OpenStreetMap • ODbL</span>
+            <span class="source-year" id="yr-src-osm">Snapshot</span>
+          </div>
+          <h3 class="source-name" id="src-title-osm">Grutas, Minas e Galerias (OpenStreetMap)</h3>
+          <p class="source-desc" id="desc-osm">
+            Localizações colaborativas de entradas de grutas, minas e minas abandonadas (© colaboradores do OpenStreetMap, licença ODbL). Os dados são incompletos; minas sem etiqueta de abandono têm estado desconhecido.
           </p>
         </article>
       </div>
@@ -767,12 +817,24 @@
             </div>
           </div>
         </section>
+
+        <!-- Collapsible Location Sources & Notes -->
+        <section class="detail-section hidden" id="detail-section-sources">
+          <details class="detail-sources-details" id="detail-sources-details">
+            <summary class="detail-sources-summary" id="txt-detail-sources-summary">Fontes &amp; notas</summary>
+            <div class="detail-sources-content" id="detail-sources-content"></div>
+          </details>
+        </section>
       </div>
 
       <footer class="modal-footer">
         <button class="btn-secondary" id="btn-close-detail-footer">
           <span id="txt-btn-close">Fechar</span>
         </button>
+        <a class="btn-secondary hidden" id="btn-detail-gmaps" href="#" target="_blank" rel="noopener">
+          <span aria-hidden="true">📍</span>
+          <span id="txt-btn-detail-gmaps">Abrir no Google Maps</span>
+        </a>
         <button class="btn-primary-forest" id="btn-focus-on-map">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
           <span id="txt-btn-locate-map">Centrar no Mapa</span>

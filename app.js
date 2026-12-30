@@ -17,28 +17,101 @@
   const DATA = window.FLORESTAS_DATA;
 
   // =========================================================================
+  // Core Utilities
+  // =========================================================================
+  function t3(ru, pt, en) {
+    return state.lang === 'ru' ? ru : state.lang === 'pt' ? pt : en;
+  }
+
+  function normSearch(str) {
+    return String(str == null ? '' : str)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  }
+
+  function safeHttpUrl(url) {
+    const s = String(url == null ? '' : url).trim();
+    return /^https?:\/\//i.test(s) ? s : '';
+  }
+
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const toRad = d => (d * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function getTodayDateInfo() {
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const day = now.getDate();
+    const year = now.getFullYear();
+    const decade = day <= 10 ? 'early' : day <= 20 ? 'mid' : 'late';
+    return { month, day, year, decade };
+  }
+
+  const TODAY_MONTH_SHORT = {
+    ru: ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
+    pt: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
+    en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  };
+
+  function formatTodayButton(lang) {
+    const td = getTodayDateInfo();
+    const mon = (TODAY_MONTH_SHORT[lang] || TODAY_MONTH_SHORT.pt)[td.month - 1];
+    if (lang === 'ru') return `Сегодня (${td.day} ${mon})`;
+    if (lang === 'pt') return `Hoje (${td.day} ${mon})`;
+    return `Today (${td.day} ${mon})`;
+  }
+
+  function formatSeasonTag(month, lang) {
+    const year = getTodayDateInfo().year;
+    if (month === 12 || month === 1 || month === 2) {
+      return `${lang === 'ru' ? 'Зима' : lang === 'pt' ? 'Inverno' : 'Winter'} ${year}`;
+    }
+    if (month >= 3 && month <= 5) {
+      return `${lang === 'ru' ? 'Весна' : lang === 'pt' ? 'Primavera' : 'Spring'} ${year}`;
+    }
+    if (month >= 6 && month <= 8) {
+      return `${lang === 'ru' ? 'Лето' : lang === 'pt' ? 'Verão' : 'Summer'} ${year}`;
+    }
+    return `${lang === 'ru' ? 'Осень' : lang === 'pt' ? 'Outono' : 'Autumn'} ${year}`;
+  }
+
+  const initialToday = getTodayDateInfo();
+
+  // =========================================================================
   // Application State
   // =========================================================================
   const state = {
     lang: 'ru', // Default to Russian as requested
-    month: 10,  // October default
-    decade: 'mid', // 'early' (1-10), 'mid' (11-20), 'late' (21-31)
+    month: initialToday.month,
+    decade: initialToday.decade, // 'early' (1-10), 'mid' (11-20), 'late' (21-31)
     // Combinable filters: OR inside a group, AND between groups; empty set = no restriction
     forestTypes: new Set(), // 'eucalyptus', 'pine', 'deciduous', 'montado', 'orchard_shrub'
     specificSpecies: 'all', // 'all' or speciesId (e.g. 'castanea_sativa')
     phenoStates: new Set(), // 'flowering', 'fruiting', 'foliage_yellowing', 'foliage_fallen', 'foliage_green'
     searchQuery: '',
-    activeTab: 'locations', // 'locations', 'species', 'stats'
+    activeTab: 'filters', // 'filters', 'locations', 'species', 'stats'
+    sidebarCollapsed: false,
     wmsEnabled: true,
+    cpvEnabled: false,
     wmsOpacity: 0.85, // High clarity default
     inatLiveEnabled: true,
     markersVisible: true,
-    baseMapIndex: 0, // 0: Esri Dark Gray, 1: OSM, 2: Esri Satellite
+    baseMapIndex: 0, // 0: Esri Dark Gray, 1: Esri Topo, 2: Esri Satellite
     selectedLocation: null,
     selectedSpecies: null,
     inspectedParcel: null,
     mapMode: 'forests', // 'forests' or 'minerals'
     minerals: {
+      activeTab: 'filters', // 'filters' or 'results'
       layers: { minerals: true, cave: true, cave_mce: true, mine: true, mine_abandoned: true },
       areaGroups: null, // null = all LNEG potential-area groups visible; otherwise a Set of group keys
       group: 'all',
@@ -52,9 +125,19 @@
   let map = null;
   let baseTileLayers = [];
   let wmsLayer = null;
+  let cpvLayer = null;
   let locationsLayerGroup = null;
   let inatLayerGroup = null;
   let highlightParcelLayer = null;
+
+  // Request sequence guards & abort controllers
+  let inatMapReqId = 0;
+  let inatMapAbort = null;
+  let inatModalReqId = 0;
+  let inatModalAbort = null;
+  let parcelReqId = 0;
+  let parcelAbort = null;
+  let inatLastCount = null; // null = not loaded, number = loaded count, 'error' = failed
 
   // Marker cache for quick lookup
   const locationMarkers = {};
@@ -65,273 +148,476 @@
   const UI_STRINGS = {
     ru: {
       appTitle: 'Леса Португалии',
-      appSubtitle: 'Официальная карта DGT COS 2025 • Фенология цветения & урожая • Осенний трекер листвы',
-      dataSourcesBadge: 'Официальные данные DGT (2016–2026)',
-      dateSelectorLabel: 'Машина времени: Эпоха & Фенология',
-      btnResetToday: 'Сегодня (16 окт)',
+      pageTitle: 'Леса Португалии — Фенологический гид, распространение и осенний трекер',
+      appSubtitle: 'Официальная карта DGT COS 2025 • Фенология • Осенний трекер листвы',
+      dataSourcesBadge: 'Источники DGT',
+      dateSelectorLabel: 'Сезон и дата',
+      btnResetToday: 'Сегодня',
       labelMonth: 'Месяц года',
       labelDecade: 'Период / Декада',
       decadeEarly: 'Начало (1–10)',
       decadeMid: 'Середина (11–20)',
       decadeLate: 'Конец (21–31)',
-      modeAll: 'Все леса & фенология',
-      modeAutumn: 'Осенние прогулки 🍂',
-      modeBlooming: 'Цветение & Плоды 🌸🌰',
-      titleForestType: 'Тип леса (DGT / ICNF)',
-      forestAll: 'Все типы лесов',
-      forestEucalyptus: 'Эвкалипты (845 тыс. га)',
-      forestPine: 'Сосновые (890 тыс. га)',
-      forestDeciduous: 'Листопадные леса (дубы, каштаны, клёны, тополя…)',
-      forestMontado: 'Монтадо (пробковый и каменный дуб)',
-      forestOrchard: 'Сады (в т.ч. миндаль) & рожковое дерево',
-      titlePhenoFilter: 'Фенология & Листва',
-      phenoAll: 'Все состояния',
-      phenoFlowering: 'Активное цветение',
-      phenoFruiting: 'Спелые плоды (каштан, земляничник, желуди)',
-      phenoYellowing: 'Желтые / Золотые листья (Пик для прогулок)',
-      phenoFallen: 'Опавшая листва (Оголенные ветви)',
-      phenoGreen: 'Зеленая / Вечнозеленая крона',
-      titleSpeciesFilter: 'Фильтр по конкретным деревьям (DGT COS 2025)',
-      labelSpecificSpecies: 'Конкретный вид (Изолировать полигоны WMS)',
-      allSpeciesOption: 'Все виды (согласно выбранному типу леса)',
-      titleActivePheno: 'Что сейчас происходит в природе (кликните для фильтра на карте):',
-      sectionFruiting: '🌰 Плодоносят / Созревают сейчас:',
-      sectionFlowering: '🌸 Цветут сейчас:',
-      sectionFoliage: '🍂 Осенняя листва & Листопад:',
+      decadeEarlyShort: '1–10',
+      decadeMidShort: '11–20',
+      decadeLateShort: '21–31',
+      modeAll: 'Все леса',
+      modeAutumn: 'Осень',
+      modeBlooming: 'Цветы и плоды',
+      titleForestType: 'Тип леса',
+      forestAll: 'Все',
+      forestEucalyptus: 'Эвкалипт',
+      forestPine: 'Сосны и хвойные',
+      forestDeciduous: 'Листопадные',
+      forestMontado: 'Монтадо',
+      forestOrchard: 'Сады и рожковое',
+      titlePhenoFilter: 'Фенология и листва',
+      phenoAll: 'Все',
+      phenoFlowering: 'Цветение',
+      phenoFruiting: 'Спелые плоды',
+      phenoYellowing: 'Золотая листва',
+      phenoFallen: 'Опавшая листва',
+      phenoGreen: 'Зелёная крона',
+      titleSpeciesFilter: 'Конкретный вид',
+      titleMapLayers: 'Слои карты',
+      labelSpecificSpecies: 'Конкретный вид (изолировать полигоны WMS)',
+      allSpeciesOption: 'Все виды',
+      titleActivePheno: 'Сейчас в природе',
+      sectionFruiting: '🌰 Плодоносят сейчас',
+      sectionFlowering: '🌸 Цветут сейчас',
+      sectionFoliage: '🍂 Листва и листопад',
       labelToggleCos: 'Полигоны DGT COS 2025',
-      descWmsCos: 'Синхронизация фильтра CQL в реальном времени',
-      labelToggleInat: 'Живые наблюдения iNaturalist',
-      descInatLive: 'Проверенные фотонаблюдения (2016–2026)',
-      searchPlaceholder: 'Поиск лесов, видов, горных хребтов, троп...',
-      tabLocations: 'Леса & Тропы',
-      tabSpecies: 'Гид по породам',
-      tabStats: 'Статистика ICNF',
-      mapHint: 'Кликните на карту, чтобы узнать категорию участка DGT COS 2025',
-      btnMarkersOn: 'Метки: ВКЛ',
-      btnMarkersOff: 'Метки: ВЫКЛ (только лес)',
-      legendTitle: 'Картографическая легенда & Фенология',
+      descWmsCos: 'Фильтр CQL в реальном времени',
+      labelWmsOpacity: 'Прозрачность COS',
+      labelToggleCpv: 'Потери DGT CPV (2025–2026)',
+      descWmsCpv: 'Спутниковый мониторинг (DRFloresta:CPV)',
+      labelToggleInat: 'Наблюдения iNaturalist',
+      descInatLive: 'Проверенные фото (2016–2026)',
+      searchPlaceholder: 'Поиск лесов, видов, гор, троп...',
+      tabFilters: 'Фильтры',
+      tabLocations: 'Места',
+      tabSpecies: 'Виды',
+      tabStats: 'IFN6',
+      btnResetShort: 'Сбросить',
+      jumpPlaces: 'К местам →',
+      toggleSidebarHide: 'Скрыть панель',
+      toggleSidebarShow: 'Показать панель',
+      basemapDark: 'Тёмная',
+      basemapTopo: 'Топо',
+      basemapSat: 'Спутник',
+      mapHint: 'Кликните на карту для анализа участка DGT COS 2025',
+      basemapTitle: 'Сменить базовую карту (Тёмная / Топо / Спутник)',
+      btnMarkersOn: 'Метки',
+      btnMarkersOff: 'Без меток',
+      legendTitle: 'Легенда',
       legendMarkers: 'Лесные массивы и горные хребты',
-      legendPheno: 'Состояние листвы и плодов в выбранный период',
+      legendPheno: 'Состояние листвы и плодов',
       legendCos: 'Официальные цвета WMS DGT COS 2025 v1',
       legEuc: 'Эвкалипты',
       legPine: 'Сосновые',
       legDeciduous: 'Листопадные леса',
       legMontado: 'Монтадо (пробка / каменный дуб)',
       legOrchard: 'Сады и рожковые рощи',
-      legFolYellow: 'Золотая / Желтая листва (Идеально для прогулок)',
-      legFolFallen: 'Опавшая листва / Ковер на земле',
-      legFlowering: 'Идет цветение',
-      legFruiting: 'Созревание плодов / Сбор урожая',
+      legFolYellow: 'Золотая / Жёлтая листва',
+      legFolFallen: 'Опавшая листва',
+      legFlowering: 'Цветение',
+      legFruiting: 'Спелые плоды',
+      legCosBroadleaf: 'Лиственные',
+      legCosConifer: 'Хвойные',
+      legCosMontado: 'Агролесоводство',
+      legCosOrchard: 'Сады',
       inspectorTitle: 'Сведения об участке земли DGT',
       lblPropName: 'Тип покрова (N4):',
       lblPropCode: 'Код COS 2025:',
       lblPropArea: 'Площадь полигона:',
       lblPropCoords: 'Координаты:',
-      lblPropRegion: 'Регион / Муниципалитет:',
+      lblPropRegion: 'Ближайшее место:',
       btnZoomParcel: 'Приблизить к участку',
       sourcesKicker: 'Прозрачность данных и методология',
       sourcesTitle: 'Официальные источники и фенологическая модель (2016–2026)',
+      srcTitleCos: 'Карта землепользования и покрова (COS 2025 v1 & COS 2023)',
+      srcTitleCpv: 'Картография потерь растительности (CPV 2025–2026)',
+      srcTitleIfn6: '6-я Национальная лесная инвентаризация (IFN6)',
+      srcTitleInat: 'Сеть гражданской науки iNaturalist & Flora-On',
+      srcTitlePheno: 'Трекер осенней листвы и сезонного цветения',
+      srcTitleLneg: 'LNEG CRM2023 / SIORMINP, потенциальные зоны и пещеры MCE',
+      srcTitleOsm: 'Пещеры, шахты и штольни (OpenStreetMap)',
+      srcEndpoint: 'Адрес',
+      srcLayer: 'Слой',
+      srcProjection: 'Проекция',
+      srcPhenoTag: 'Фенологическая модель',
+      srcPhenoYear: 'Биоклиматическая калибровка',
+      srcSnapshot: 'Снимок',
+      descDgtCpv: 'Оперативный спутниковый мониторинг потерь древесного покрова и гарей за гидрологический год 2025–2026. Опциональный слой включается на боковой панели.',
+      descLneg: 'В режиме «Минералы»: проявления критического и стратегического сырья ЕС (CRM2023), зоны минерального потенциала (2022, только геологический потенциал) и карстовые пещеры массива Maciço Calcário Estremenho.',
+      descOsm: 'Координаты входов в пещеры, шахты и заброшенные выработки от сообщества OpenStreetMap (ODbL). Данные неполны; шахты без тега заброшенности помечены как «статус не указан».',
       btnUnderstand: 'Понятно / Исследовать карту',
       detailNowHeading: 'Состояние в выбранный период',
       lblBoxFoliage: 'Осенняя листва',
       lblBoxFlowering: 'Цветение',
       lblBoxFruiting: 'Плоды & Семена',
       detailPhenoChart: 'Годовой фенологический календарь (12 месяцев)',
-      chartLegend: '🌸 Цветение • 🌰 Плоды • 🍂 Золотая листва • 🪵 Голые ветви',
+      chartLegend: '🌸 Цветение • 🌰 Плоды • 🍂 Золотая листва • 🍁 Листопад • 🪵 Голые ветви',
       detailTrailsHeading: 'Рекомендуемые пешеходные маршруты',
+      detailSpeciesLocationsHeading: 'Ключевые места для этого вида',
       detailInatPhotos: 'Полевые фотонаблюдения (iNaturalist)',
       btnRefreshInat: 'Обновить фото',
       inatLoading: 'Загрузка фотонаблюдений iNaturalist...',
+      detailSourcesSummary: 'Источники и примечания',
       btnClose: 'Закрыть',
       btnLocateMap: 'Показать на карте',
+      btnFilterSpeciesMap: 'Показать вид на карте',
       loadingLocations: 'Загрузка лесов и пешеходных маршрутов...',
       noResults: 'По вашему запросу ничего не найдено',
       walkScore: 'Оценка для осенних прогулок',
       elevation: 'Высота',
       routePR: 'Пешеходный маршрут',
       statNationalTitle: '6-я Национальная лесная инвентаризация (IFN6)',
-      statNationalDesc: 'Леса покрывают 3,2 млн га (36% территории материковой Португалии), еще 2,6 млн га занимают кустарники и пастбища.'
+      statNationalDesc: 'Леса покрывают 3,2 млн га (35,8% территории материковой Португалии), ещё 2,6 млн га занимают кустарники и пастбища.',
+      statLblCover: 'Площадь лесов Португалии',
+      statLblEuc: 'Эвкалипт (26.2%)',
+      statLblCork: 'Пробковый дуб (22.3%)',
+      statLblPine: 'Приморская сосна (22.1%)',
+      statSpeciesChartTitle: 'Доля пород по IFN6 (2019)',
+      statRegionalTitle: 'Лесистость по регионам NUTS II',
+      ariaMapMode: 'Режим карты',
+      ariaSidebarTabs: 'Разделы',
+      ariaPresets: 'Быстрые пресеты',
+      ariaForestType: 'Фильтр по типу леса',
+      ariaPheno: 'Фильтр по фенологии',
+      ariaLegend: 'Легенда карты',
+      ariaInspector: 'Инспектор участка DGT',
+      ariaClose: 'Закрыть',
+      ariaClearSearch: 'Очистить поиск',
+      ariaPrevMonth: 'Предыдущий месяц',
+      ariaNextMonth: 'Следующий месяц',
+      ariaSheetHandle: 'Фильтры',
+      ariaLocatePlace: 'Показать на карте',
+      ariaDismissHint: 'Скрыть подсказку'
     },
 
     pt: {
       appTitle: 'Florestas de Portugal',
-      appSubtitle: 'Distribuição Oficial DGT COS 2025 • Fenologia Sazonal • Rastreador de Folhagem Outonal',
-      dataSourcesBadge: 'Fontes Oficiais DGT (2016–2026)',
-      dateSelectorLabel: 'Máquina do Tempo: Época & Fenologia',
-      btnResetToday: 'Hoje (16 Out)',
+      pageTitle: 'Florestas de Portugal — Guia Fenológico, Distribuição & Rastreador de Outono',
+      appSubtitle: 'Distribuição Oficial DGT COS 2025 • Fenologia • Folhagem Outonal',
+      dataSourcesBadge: 'Fontes DGT',
+      dateSelectorLabel: 'Época e data',
+      btnResetToday: 'Hoje',
       labelMonth: 'Mês do Ano',
       labelDecade: 'Período / Década',
       decadeEarly: 'Início (dias 1–10)',
       decadeMid: 'Meio (dias 11–20)',
       decadeLate: 'Fim (dias 21–31)',
-      modeAll: 'Visão Geral & Fenologia',
-      modeAutumn: 'Trilhos de Outono 🍂',
-      modeBlooming: 'Flor & Fruto 🌸🌰',
-      titleForestType: 'Tipos de Floresta em Portugal',
-      forestAll: 'Todas as Florestas',
-      forestEucalyptus: 'Eucaliptais (845 mil ha)',
-      forestPine: 'Pinhais & Resinosas (890 mil ha)',
-      forestDeciduous: 'Folhosas caducifólias (carvalhos, castanheiros, bordos, choupos…)',
-      forestMontado: 'Montado (Sobreiro & Azinheira - 1M ha)',
-      forestOrchard: 'Pomares (incl. amendoal) & Alfarrobais',
-      titlePhenoFilter: 'Fenologia & Estado das Folhas',
-      phenoAll: 'Todos os Estados',
-      phenoFlowering: 'Floração Ativa',
-      phenoFruiting: 'Fruto Maduro (Castanha/Medronho/Bolota)',
-      phenoYellowing: 'Folhas Amarelas / Douradas (Pico de Passeio)',
-      phenoFallen: 'Folhas Caídas (Inverno / Ramos Despidos)',
-      phenoGreen: 'Copa Verde / Perenifólia',
-      titleSpeciesFilter: 'Filtrar por Espécie Arbórea (DGT COS 2025)',
-      labelSpecificSpecies: 'Espécie Específica (Isolar Polígonos WMS)',
-      allSpeciesOption: 'Todas as espécies (conforme o tipo florestal selecionado)',
-      titleActivePheno: 'O Que Está a Acontecer Agora (Clique para Isolar no Mapa):',
-      sectionFruiting: '🌰 Fruto / Maturação Neste Período:',
-      sectionFlowering: '🌸 Floração Ativa:',
-      sectionFoliage: '🍂 Folhagem de Outono & Queda de Folha:',
-      labelToggleCos: 'Polígonos Oficiais DGT COS 2025',
-      descWmsCos: 'Filtro CQL sincronizado em tempo real',
-      labelToggleInat: 'iNaturalist Observações Vivas',
-      descInatLive: 'Registos de campo validados (2016–2026)',
-      searchPlaceholder: 'Pesquisar serras, matas, castanheiros, medronho...',
-      tabLocations: 'Florestas & Trilhos',
-      tabSpecies: 'Guia de Espécies',
-      tabStats: 'Estatísticas ICNF',
+      decadeEarlyShort: '1–10',
+      decadeMidShort: '11–20',
+      decadeLateShort: '21–31',
+      modeAll: 'Todas',
+      modeAutumn: 'Outono',
+      modeBlooming: 'Flor e fruto',
+      titleForestType: 'Tipo de floresta',
+      forestAll: 'Todas',
+      forestEucalyptus: 'Eucalipto',
+      forestPine: 'Pinhais',
+      forestDeciduous: 'Caducifólias',
+      forestMontado: 'Montado',
+      forestOrchard: 'Pomares e alfarroba',
+      titlePhenoFilter: 'Fenologia e folhas',
+      phenoAll: 'Todos',
+      phenoFlowering: 'Floração',
+      phenoFruiting: 'Fruto maduro',
+      phenoYellowing: 'Folhas douradas',
+      phenoFallen: 'Folhas caídas',
+      phenoGreen: 'Copa verde',
+      titleSpeciesFilter: 'Espécie específica',
+      titleMapLayers: 'Camadas do mapa',
+      labelSpecificSpecies: 'Espécie específica (isolar polígonos WMS)',
+      allSpeciesOption: 'Todas as espécies',
+      titleActivePheno: 'Agora na natureza',
+      sectionFruiting: '🌰 Em fruto agora',
+      sectionFlowering: '🌸 Em floração agora',
+      sectionFoliage: '🍂 Folhagem e queda',
+      labelToggleCos: 'Polígonos DGT COS 2025',
+      descWmsCos: 'Filtro CQL em tempo real',
+      labelWmsOpacity: 'Opacidade COS',
+      labelToggleCpv: 'Perdas DGT CPV (2025–2026)',
+      descWmsCpv: 'Deteção por satélite (DRFloresta:CPV)',
+      labelToggleInat: 'Observações iNaturalist',
+      descInatLive: 'Registos validados (2016–2026)',
+      searchPlaceholder: 'Pesquisar serras, matas, espécies...',
+      tabFilters: 'Filtros',
+      tabLocations: 'Locais',
+      tabSpecies: 'Espécies',
+      tabStats: 'IFN6',
+      btnResetShort: 'Limpar',
+      jumpPlaces: 'Ver locais →',
+      toggleSidebarHide: 'Ocultar painel',
+      toggleSidebarShow: 'Mostrar painel',
+      basemapDark: 'Escuro',
+      basemapTopo: 'Topo',
+      basemapSat: 'Satélite',
       mapHint: 'Clique no mapa para consultar a parcela DGT COS 2025',
-      btnMarkersOn: 'Marcadores: LIGADOS',
-      btnMarkersOff: 'Marcadores: DESLIGADOS (só floresta)',
-      legendTitle: 'Legenda Cartográfica & Fenologia',
+      basemapTitle: 'Mudar mapa de base (Escuro / Topo / Satélite)',
+      btnMarkersOn: 'Marcadores',
+      btnMarkersOff: 'Sem marcadores',
+      legendTitle: 'Legenda',
       legendMarkers: 'Marcadores Florestais & Serras',
-      legendPheno: 'Estado das Folhas & Frutos no Período Selecionado',
+      legendPheno: 'Estado das Folhas & Frutos',
       legendCos: 'Cores Oficiais WMS DGT COS 2025 v1',
       legEuc: 'Eucaliptais',
       legPine: 'Pinhais & Resinosas',
       legDeciduous: 'Folhosas caducifólias',
       legMontado: 'Montado (Sobreiro/Azinheira)',
       legOrchard: 'Pomares & Alfarrobais',
-      legFolYellow: 'Folhas Douradas / Amarelas (Ideal para Passear)',
-      legFolFallen: 'Folhas já caídas no solo',
-      legFlowering: 'Floração em curso',
-      legFruiting: 'Fruto maduro / Colheita',
+      legFolYellow: 'Folhas Douradas / Amarelas',
+      legFolFallen: 'Folhas caídas',
+      legFlowering: 'Floração',
+      legFruiting: 'Fruto maduro',
+      legCosBroadleaf: 'Folhosas',
+      legCosConifer: 'Resinosas',
+      legCosMontado: 'Agroflorestal',
+      legCosOrchard: 'Pomar',
       inspectorTitle: 'Informação da Parcela de Solo',
       lblPropName: 'Uso do Solo (N4):',
       lblPropCode: 'Código COS 2025:',
       lblPropArea: 'Área do Polígono:',
       lblPropCoords: 'Coordenadas:',
-      lblPropRegion: 'Concelho / Região:',
+      lblPropRegion: 'Local mais próximo:',
       btnZoomParcel: 'Aproximar Parcela',
       sourcesKicker: 'Transparência & Dados Oficiais',
       sourcesTitle: 'Fontes Oficiais & Metodologia Fenológica (2016–2026)',
+      srcTitleCos: 'Carta de Ocupação do Solo (COS 2025 v1 & COS 2023)',
+      srcTitleCpv: 'Cartografia de Perdas de Vegetação (CPV 2025–2026)',
+      srcTitleIfn6: '6.º Inventário Florestal Nacional (IFN6)',
+      srcTitleInat: 'Rede de Ciência Cidadã iNaturalist & Flora-On',
+      srcTitlePheno: 'Rastreador de Folhagem Outonal & Floração Sazonal',
+      srcTitleLneg: 'LNEG CRM2023 / SIORMINP, Áreas Potenciais & Grutas MCE',
+      srcTitleOsm: 'Grutas, Minas e Galerias (OpenStreetMap)',
+      srcEndpoint: 'Endpoint',
+      srcLayer: 'Camada',
+      srcProjection: 'Projeção',
+      srcPhenoTag: 'Modelo Fenológico',
+      srcPhenoYear: 'Calibração Bioclimática',
+      srcSnapshot: 'Recolha',
+      descDgtCpv: 'Monitorização contínua por satélite das perdas de coberto vegetal e áreas ardidas no ano hidrológico 2025–2026. Camada opcional nos controlos laterais.',
+      descLneg: 'No modo Minerais: ocorrências de matérias-primas críticas e estratégicas da UE (CRM2023), zonas potenciais de recursos minerais (2022, apenas potencial geológico) e algares/grutas do Maciço Calcário Estremenho.',
+      descOsm: 'Entradas de grutas, minas e minas abandonadas do OpenStreetMap (© colaboradores do OpenStreetMap, licença ODbL). Os dados são incompletos; minas sem etiqueta de abandono têm estado desconhecido.',
       btnUnderstand: 'Entendido / Explorar Mapa',
       detailNowHeading: 'Estado no Período Selecionado',
       lblBoxFoliage: 'Folhagem de Outono',
       lblBoxFlowering: 'Floração',
       lblBoxFruiting: 'Fruto & Semente',
       detailPhenoChart: 'Calendário Fenológico Anual (12 Meses)',
-      chartLegend: '🌸 Flor • 🌰 Fruto • 🍂 Folha Dourada • 🪵 Ramo Despido',
-      detailTrailsHeading: 'Trilhos Pedonais Recomendados para Outono',
+      chartLegend: '🌸 Flor • 🌰 Fruto • 🍂 Folha Dourada • 🍁 Queda • 🪵 Ramo Despido',
+      detailTrailsHeading: 'Trilhos Pedonais Recomendados',
+      detailSpeciesLocationsHeading: 'Locais Notáveis para Esta Espécie',
       detailInatPhotos: 'Observações & Fotografias de Campo (iNaturalist)',
       btnRefreshInat: 'Atualizar Fotografias',
       inatLoading: 'A carregar registos fotográficos do iNaturalist...',
+      detailSourcesSummary: 'Fontes e notas',
       btnClose: 'Fechar',
       btnLocateMap: 'Centrar no Mapa',
+      btnFilterSpeciesMap: 'Filtrar espécie no mapa',
       loadingLocations: 'A carregar florestas e percursos de outono...',
       noResults: 'Nenhum local ou espécie encontrada para estes filtros',
       walkScore: 'Classificação para passeios de outono',
       elevation: 'Altitude',
       routePR: 'Percurso Pedestre',
       statNationalTitle: 'Inventário Florestal Nacional (IFN6)',
-      statNationalDesc: 'Portugal possui 3,2 milhões de hectares de floresta (36% do território continental), complementados por 2,6 milhões de ha de matos e pastagens.'
+      statNationalDesc: 'Portugal possui 3,2 milhões de hectares de floresta (35,8% do território continental), complementados por 2,6 milhões de ha de matos e pastagens.',
+      statLblCover: 'Área Florestal Nacional',
+      statLblEuc: 'Eucalipto (26.2%)',
+      statLblCork: 'Sobreiro / Montado (22.3%)',
+      statLblPine: 'Pinheiro-bravo (22.1%)',
+      statSpeciesChartTitle: 'Composição por Espécie (IFN6 2019)',
+      statRegionalTitle: 'Distribuição Regional NUTS II',
+      ariaMapMode: 'Modo do mapa',
+      ariaSidebarTabs: 'Secções',
+      ariaPresets: 'Predefinições rápidas',
+      ariaForestType: 'Filtrar por tipo florestal',
+      ariaPheno: 'Filtrar por estado fenológico',
+      ariaLegend: 'Legenda do mapa',
+      ariaInspector: 'Inspetor de parcela DGT',
+      ariaClose: 'Fechar',
+      ariaClearSearch: 'Limpar pesquisa',
+      ariaPrevMonth: 'Mês anterior',
+      ariaNextMonth: 'Mês seguinte',
+      ariaSheetHandle: 'Filtros',
+      ariaLocatePlace: 'Centrar no mapa',
+      ariaDismissHint: 'Fechar dica'
     },
 
     en: {
       appTitle: 'Forests of Portugal',
-      appSubtitle: 'Official DGT COS 2025 Distribution • Seasonal Phenology • Autumn Foliage Tracker',
-      dataSourcesBadge: 'Official DGT Data (2016–2026)',
-      dateSelectorLabel: 'Time Machine: Season & Phenology',
-      btnResetToday: 'Today (16 Oct)',
+      pageTitle: 'Forests of Portugal — Phenology Guide, Distribution & Autumn Tracker',
+      appSubtitle: 'Official DGT COS 2025 Distribution • Phenology • Autumn Foliage',
+      dataSourcesBadge: 'DGT Sources',
+      dateSelectorLabel: 'Season & date',
+      btnResetToday: 'Today',
       labelMonth: 'Month of the Year',
       labelDecade: 'Period / Ten-day Period',
       decadeEarly: 'Early (days 1–10)',
       decadeMid: 'Mid (days 11–20)',
       decadeLate: 'Late (days 21–31)',
-      modeAll: 'Overview & Phenology',
-      modeAutumn: 'Autumn Foliage Walks 🍂',
-      modeBlooming: 'Bloom & Fruit 🌸🌰',
-      titleForestType: 'Forest Types of Portugal',
-      forestAll: 'All Forest Types',
-      forestEucalyptus: 'Eucalyptus (845k ha)',
-      forestPine: 'Pine & Conifers (890k ha)',
-      forestDeciduous: 'Deciduous broadleaf (oaks, chestnut, maples, poplars…)',
-      forestMontado: 'Montado (Cork & Holm Oak - 1M ha)',
-      forestOrchard: 'Orchards (incl. almond) & Carob',
-      titlePhenoFilter: 'Phenology & Foliage State',
-      phenoAll: 'All States',
-      phenoFlowering: 'Active Blooming',
-      phenoFruiting: 'Ripe Fruit (Chestnuts/Medronho/Acorns)',
-      phenoYellowing: 'Yellow / Golden Foliage (Peak Walk Season)',
-      phenoFallen: 'Fallen Leaves (Winter / Bare Branches)',
-      phenoGreen: 'Green / Evergreen Canopy',
-      titleSpeciesFilter: 'Filter by Specific Tree & Shrub Species (DGT COS 2025)',
-      labelSpecificSpecies: 'Specific Tree / Shrub Species (Isolate WMS Polygons)',
-      allSpeciesOption: 'All species (matching active forest filter)',
-      titleActivePheno: 'What is Happening in Nature Right Now (Click to Filter Map):',
-      sectionFruiting: '🌰 Fruiting / Ripe Harvest in this Period:',
-      sectionFlowering: '🌸 Active Flowering:',
-      sectionFoliage: '🍂 Autumn Foliage & Leaf Drop:',
+      decadeEarlyShort: '1–10',
+      decadeMidShort: '11–20',
+      decadeLateShort: '21–31',
+      modeAll: 'All',
+      modeAutumn: 'Autumn',
+      modeBlooming: 'Bloom & fruit',
+      titleForestType: 'Forest type',
+      forestAll: 'All',
+      forestEucalyptus: 'Eucalyptus',
+      forestPine: 'Pine & conifers',
+      forestDeciduous: 'Deciduous',
+      forestMontado: 'Montado',
+      forestOrchard: 'Orchards & carob',
+      titlePhenoFilter: 'Phenology & foliage',
+      phenoAll: 'All',
+      phenoFlowering: 'Flowering',
+      phenoFruiting: 'Ripe fruit',
+      phenoYellowing: 'Golden foliage',
+      phenoFallen: 'Fallen leaves',
+      phenoGreen: 'Evergreen',
+      titleSpeciesFilter: 'Specific species',
+      titleMapLayers: 'Map layers',
+      labelSpecificSpecies: 'Specific species (isolate WMS polygons)',
+      allSpeciesOption: 'All species',
+      titleActivePheno: 'Happening now',
+      sectionFruiting: '🌰 Fruiting now',
+      sectionFlowering: '🌸 Flowering now',
+      sectionFoliage: '🍂 Foliage & leaf drop',
       labelToggleCos: 'DGT COS 2025 Polygons',
-      descWmsCos: 'Real-time synchronized CQL filter',
-      labelToggleInat: 'Live iNaturalist Observations',
-      descInatLive: 'Research-grade verified photos (2016–2026)',
+      descWmsCos: 'Real-time CQL filter',
+      labelWmsOpacity: 'COS opacity',
+      labelToggleCpv: 'DGT CPV Loss (2025–2026)',
+      descWmsCpv: 'Monthly satellite detection (DRFloresta:CPV)',
+      labelToggleInat: 'iNaturalist Observations',
+      descInatLive: 'Verified field photos (2016–2026)',
       searchPlaceholder: 'Search forests, species, mountains, trails...',
-      tabLocations: 'Forests & Trails',
-      tabSpecies: 'Species Guide',
-      tabStats: 'ICNF Statistics',
-      mapHint: 'Click anywhere on the map to query official DGT COS 2025 parcel data',
-      btnMarkersOn: 'Markers: ON',
-      btnMarkersOff: 'Markers: OFF (forest only)',
-      legendTitle: 'Cartographic Legend & Phenology',
+      tabFilters: 'Filters',
+      tabLocations: 'Places',
+      tabSpecies: 'Species',
+      tabStats: 'IFN6',
+      btnResetShort: 'Reset',
+      jumpPlaces: 'View places →',
+      toggleSidebarHide: 'Collapse sidebar',
+      toggleSidebarShow: 'Expand sidebar',
+      basemapDark: 'Dark',
+      basemapTopo: 'Topo',
+      basemapSat: 'Satellite',
+      mapHint: 'Click the map to inspect the DGT COS 2025 parcel',
+      basemapTitle: 'Switch base map (Dark / Topo / Satellite)',
+      btnMarkersOn: 'Markers',
+      btnMarkersOff: 'No markers',
+      legendTitle: 'Legend',
       legendMarkers: 'Forest Locations & Mountains',
-      legendPheno: 'Foliage & Fruiting State in Selected Period',
+      legendPheno: 'Foliage & Fruiting State',
       legendCos: 'Official WMS DGT COS 2025 v1 Colors',
       legEuc: 'Eucalyptus',
       legPine: 'Pine & Conifers',
       legDeciduous: 'Deciduous broadleaf',
       legMontado: 'Montado (Cork & Holm Oak)',
       legOrchard: 'Orchards & Carob',
-      legFolYellow: 'Golden / Amber Foliage (Ideal for Walking)',
-      legFolFallen: 'Fallen Leaves / Forest Floor Carpet',
+      legFolYellow: 'Golden / Amber Foliage',
+      legFolFallen: 'Fallen Leaves',
       legFlowering: 'Active Blooming',
-      legFruiting: 'Ripe Fruit / Harvest Season',
+      legFruiting: 'Ripe Fruit',
+      legCosBroadleaf: 'Broadleaves',
+      legCosConifer: 'Conifers',
+      legCosMontado: 'Agroforestry',
+      legCosOrchard: 'Orchard',
       inspectorTitle: 'DGT Land Parcel Information',
       lblPropName: 'Land Cover (N4):',
       lblPropCode: 'COS 2025 Code:',
       lblPropArea: 'Polygon Area:',
       lblPropCoords: 'Coordinates:',
-      lblPropRegion: 'Municipality / Region:',
+      lblPropRegion: 'Nearest site:',
       btnZoomParcel: 'Zoom to Parcel',
       sourcesKicker: 'Transparency & Official Data',
       sourcesTitle: 'Official Data Sources & Phenological Methodology (2016–2026)',
+      srcTitleCos: 'Land Cover Map (COS 2025 v1 & COS 2023)',
+      srcTitleCpv: 'Vegetation Loss Cartography (CPV 2025–2026)',
+      srcTitleIfn6: '6th National Forest Inventory (IFN6)',
+      srcTitleInat: 'Citizen Science Network iNaturalist & Flora-On',
+      srcTitlePheno: 'Autumn Foliage & Seasonal Flowering Tracker',
+      srcTitleLneg: 'LNEG CRM2023 / SIORMINP, Potential Areas & MCE Caves',
+      srcTitleOsm: 'Caves, Mines and Adits (OpenStreetMap)',
+      srcEndpoint: 'Endpoint',
+      srcLayer: 'Layer',
+      srcProjection: 'Projection',
+      srcPhenoTag: 'Phenology Model',
+      srcPhenoYear: 'Bioclimatic Calibration',
+      srcSnapshot: 'Snapshot',
+      descDgtCpv: 'Continuous satellite monitoring of canopy loss and burned areas for the 2025–2026 hydrological year. Optional layer in the sidebar controls.',
+      descLneg: 'In Minerals mode: EU critical and strategic raw-material occurrences (CRM2023), mineral potential areas (2022, geological potential only), and Maciço Calcário Estremenho caves/shafts.',
+      descOsm: 'Crowdsourced cave entrances, mines, and abandoned mines from OpenStreetMap (ODbL). Data is incomplete; mines without an abandoned tag have unknown status.',
       btnUnderstand: 'Understood / Explore Map',
       detailNowHeading: 'Status in Selected Period',
       lblBoxFoliage: 'Autumn Foliage',
       lblBoxFlowering: 'Flowering',
       lblBoxFruiting: 'Fruit & Seeds',
       detailPhenoChart: 'Annual Phenology Calendar (12 Months)',
-      chartLegend: '🌸 Bloom • 🌰 Fruit • 🍂 Golden Foliage • 🪵 Bare Branches',
-      detailTrailsHeading: 'Recommended Autumn Walking Trails',
+      chartLegend: '🌸 Bloom • 🌰 Fruit • 🍂 Golden Foliage • 🍁 Leaf Drop • 🪵 Bare Branches',
+      detailTrailsHeading: 'Recommended Walking Trails',
+      detailSpeciesLocationsHeading: 'Notable Locations for This Species',
       detailInatPhotos: 'Field Observations & Photos (iNaturalist)',
       btnRefreshInat: 'Refresh Photos',
       inatLoading: 'Loading iNaturalist observations...',
+      detailSourcesSummary: 'Sources & notes',
       btnClose: 'Close',
       btnLocateMap: 'Center on Map',
+      btnFilterSpeciesMap: 'Filter species on map',
       loadingLocations: 'Loading forests and autumn routes...',
       noResults: 'No locations or species found for these filters',
       walkScore: 'Autumn walk rating',
       elevation: 'Elevation',
       routePR: 'Walking Trail',
       statNationalTitle: '6th National Forest Inventory (IFN6)',
-      statNationalDesc: 'Portugal features 3.2 million hectares of forest (36% of the mainland), complemented by 2.6 million ha of shrublands and pastures.'
+      statNationalDesc: 'Portugal features 3.2 million hectares of forest (35.8% of the mainland), complemented by 2.6 million ha of shrublands and pastures.',
+      statLblCover: 'National Forest Cover',
+      statLblEuc: 'Eucalyptus (26.2%)',
+      statLblCork: 'Cork Oak / Montado (22.3%)',
+      statLblPine: 'Maritime Pine (22.1%)',
+      statSpeciesChartTitle: 'Species Share (IFN6 2019)',
+      statRegionalTitle: 'Regional NUTS II Distribution',
+      ariaMapMode: 'Map mode',
+      ariaSidebarTabs: 'Sections',
+      ariaPresets: 'Quick presets',
+      ariaForestType: 'Filter by forest type',
+      ariaPheno: 'Filter by phenology',
+      ariaLegend: 'Map legend',
+      ariaInspector: 'DGT parcel inspector',
+      ariaClose: 'Close',
+      ariaClearSearch: 'Clear search',
+      ariaPrevMonth: 'Previous month',
+      ariaNextMonth: 'Next month',
+      ariaSheetHandle: 'Filters',
+      ariaLocatePlace: 'Locate on map',
+      ariaDismissHint: 'Dismiss hint'
     }
+  };
+
+  const CATEGORY_LABELS = {
+    deciduous: { ru: 'Листопадный лес', pt: 'Folhosas caducifólias', en: 'Deciduous broadleaf' },
+    pine: { ru: 'Сосновый / хвойный лес', pt: 'Pinhais & Resinosas', en: 'Pine & Conifers' },
+    montado: { ru: 'Монтадо', pt: 'Montado', en: 'Montado' },
+    eucalyptus: { ru: 'Эвкалиптовый лес', pt: 'Eucaliptal', en: 'Eucalyptus' },
+    orchard_shrub: { ru: 'Сады и рожковые рощи', pt: 'Pomares & Alfarrobais', en: 'Orchards & Carob' },
+    bloom_orchard: { ru: 'Цветущие сады', pt: 'Pomares em flor', en: 'Blossoming orchards' },
+    evergreen_broadleaf: { ru: 'Вечнозелёные лиственные', pt: 'Folhosas perenifólias', en: 'Evergreen broadleaf' }
+  };
+
+  const IFN6_GROUP_NAMES = {
+    quercus_deciduous: { ru: 'Листопадные дубы', pt: 'Carvalhos caducifólios', en: 'Deciduous oaks' },
+    other_broadleaves: { ru: 'Прочие лиственные', pt: 'Outras folhosas', en: 'Other broadleaves' },
+    other_conifers: { ru: 'Прочие хвойные', pt: 'Outras resinosas', en: 'Other conifers' },
+    open_woodland_riparian: { ru: 'Редколесья и прибрежные леса', pt: 'Bosques abertos e galerias ripícolas', en: 'Open woodland & riparian' }
+  };
+
+  const MONTHS_SHORT = {
+    ru: ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'],
+    pt: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
+    en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
   };
 
   const MONTH_NAMES = {
@@ -581,6 +867,9 @@
       });
 
       if (chosenStatus) {
+        if (locSpecies.some(sp => sp.leafType === 'evergreen') && statuses.indexOf('evergreen') === -1) {
+          statuses.push('evergreen');
+        }
         dominantFoliage = Object.assign({}, chosenStatus, { statuses });
       }
     }
@@ -685,7 +974,7 @@
   }
 
   function getFilteredLocations() {
-    const q = state.searchQuery.trim().toLowerCase();
+    const q = normSearch(state.searchQuery.trim());
 
     return DATA.locations.filter(loc => {
       // Specific species filter
@@ -706,33 +995,34 @@
         return false;
       }
 
-      // Search query
+      // Search query (diacritic-insensitive across all languages)
       if (q) {
-        const namePt = (loc.names.pt || '').toLowerCase();
-        const nameEn = (loc.names.en || '').toLowerCase();
-        const nameRu = (loc.names.ru || '').toLowerCase();
-        const reg = (loc.region || '').toLowerCase();
-        const summary = (loc.summary[state.lang] || '').toLowerCase();
-        const trails = (loc.trails[state.lang] || '').toLowerCase();
+        const fields = [
+          loc.names && loc.names.pt,
+          loc.names && loc.names.en,
+          loc.names && loc.names.ru,
+          loc.region,
+          loc.summary && loc.summary.pt,
+          loc.summary && loc.summary.en,
+          loc.summary && loc.summary.ru,
+          loc.trails && loc.trails.pt,
+          loc.trails && loc.trails.en,
+          loc.trails && loc.trails.ru
+        ];
+        const matchesField = fields.some(v => v && normSearch(v).indexOf(q) !== -1);
 
-        const matchesSpecies = (loc.speciesIds || []).some(id => {
+        const matchesSpecies = !matchesField && (loc.speciesIds || []).some(id => {
           const sp = DATA.getSpeciesById(id);
           if (!sp) return false;
-          return (
-            sp.scientificName.toLowerCase().indexOf(q) !== -1 ||
-            (sp.names[state.lang] || '').toLowerCase().indexOf(q) !== -1
-          );
+          return [
+            sp.scientificName,
+            sp.names && sp.names.pt,
+            sp.names && sp.names.en,
+            sp.names && sp.names.ru
+          ].some(v => v && normSearch(v).indexOf(q) !== -1);
         });
 
-        if (
-          namePt.indexOf(q) === -1 &&
-          nameEn.indexOf(q) === -1 &&
-          nameRu.indexOf(q) === -1 &&
-          reg.indexOf(q) === -1 &&
-          summary.indexOf(q) === -1 &&
-          trails.indexOf(q) === -1 &&
-          !matchesSpecies
-        ) {
+        if (!matchesField && !matchesSpecies) {
           return false;
         }
       }
@@ -744,7 +1034,9 @@
         const stA = computeLocationStatus(a, state.month, state.decade).foliage.status;
         const stB = computeLocationStatus(b, state.month, state.decade).foliage.status;
         const priority = { peak_yellow: 3, yellowing: 2, falling: 1, fallen: 0, green: -1, evergreen: -2 };
-        const scoreDiff = (priority[stB] || 0) - (priority[stA] || 0);
+        const pA = Object.prototype.hasOwnProperty.call(priority, stA) ? priority[stA] : -3;
+        const pB = Object.prototype.hasOwnProperty.call(priority, stB) ? priority[stB] : -3;
+        const scoreDiff = pB - pA;
         if (scoreDiff !== 0) return scoreDiff;
         return (b.autumnWalkRating || 0) - (a.autumnWalkRating || 0);
       }
@@ -753,7 +1045,7 @@
   }
 
   function getFilteredSpecies() {
-    const q = state.searchQuery.trim().toLowerCase();
+    const q = normSearch(state.searchQuery.trim());
     const decadeNum = state.decade === 'early' ? 1 : state.decade === 'mid' ? 2 : 3;
     const periodKey = `${state.month}.${decadeNum}`;
 
@@ -773,10 +1065,16 @@
       }
 
       if (q) {
-        const scName = sp.scientificName.toLowerCase();
-        const commonName = (sp.names[state.lang] || '').toLowerCase();
-        const desc = (sp.descriptions[state.lang] || '').toLowerCase();
-        if (scName.indexOf(q) === -1 && commonName.indexOf(q) === -1 && desc.indexOf(q) === -1) {
+        const fields = [
+          sp.scientificName,
+          sp.names && sp.names.pt,
+          sp.names && sp.names.en,
+          sp.names && sp.names.ru,
+          sp.descriptions && sp.descriptions.pt,
+          sp.descriptions && sp.descriptions.en,
+          sp.descriptions && sp.descriptions.ru
+        ];
+        if (!fields.some(v => v && normSearch(v).indexOf(q) !== -1)) {
           return false;
         }
       }
@@ -881,6 +1179,13 @@
     }
   }
 
+  function getBaseMapName(idx, lang) {
+    const s = UI_STRINGS[lang] || UI_STRINGS.ru;
+    if (idx === 0) return s.basemapDark;
+    if (idx === 1) return s.basemapTopo;
+    return s.basemapSat;
+  }
+
   function cycleBaseMap() {
     if (!map || baseTileLayers.length === 0) return;
 
@@ -893,13 +1198,16 @@
     const next = baseTileLayers[state.baseMapIndex];
     next.layers.forEach(l => l.addTo(map));
 
-    // Keep WMS on top
+    // Keep WMS overlays on top (CPV above COS)
     if (wmsLayer) {
       wmsLayer.bringToFront();
     }
+    if (cpvLayer) {
+      cpvLayer.bringToFront();
+    }
 
     const btnText = document.getElementById('txt-btn-basemap');
-    if (btnText) btnText.textContent = next.name;
+    if (btnText) btnText.textContent = getBaseMapName(state.baseMapIndex, state.lang);
   }
 
   // =========================================================================
@@ -912,7 +1220,10 @@
     const cql = calculateActiveCql();
 
     if (!wmsLayer) {
-      if (!state.wmsEnabled) return;
+      if (!state.wmsEnabled) {
+        updateActiveLayerExplainer();
+        return;
+      }
 
       wmsLayer = L.tileLayer.wms(DATA.wmsConfig.url, {
         layers: 'COS-S2:cos2025v1-s2',
@@ -925,6 +1236,7 @@
         _t: Date.now(),
         attribution: 'Oficial DGT (Direção-Geral do Território COS 2025v1)'
       }).addTo(map);
+      if (cpvLayer) cpvLayer.bringToFront();
     } else {
       if (!state.wmsEnabled) {
         map.removeLayer(wmsLayer);
@@ -932,15 +1244,40 @@
         updateActiveLayerExplainer();
         return;
       }
+      wmsLayer.setOpacity(state.wmsOpacity);
       wmsLayer.setParams({ CQL_FILTER: cql, _t: Date.now() });
     }
 
-    const statusText = document.getElementById('txt-active-wms');
-    if (statusText) {
-      statusText.textContent = 'DGT COS 2025 v1';
+    updateActiveLayerExplainer();
+  }
+
+  function updateCpvLayer() {
+    if (!map) return;
+    if (state.mapMode === 'minerals') return;
+
+    if (!state.cpvEnabled) {
+      if (cpvLayer) {
+        map.removeLayer(cpvLayer);
+        cpvLayer = null;
+      }
+      return;
     }
 
-    updateActiveLayerExplainer();
+    if (!cpvLayer) {
+      const cpvCfg = (DATA.wmsConfig.layers && DATA.wmsConfig.layers.cpv2026) || { id: 'DRFloresta:CPV' };
+      cpvLayer = L.tileLayer.wms(DATA.wmsConfig.url, {
+        layers: cpvCfg.id,
+        format: 'image/png',
+        transparent: true,
+        version: '1.1.1',
+        opacity: 0.78,
+        maxZoom: 19,
+        attribution: 'DGT DRFloresta:CPV (2025–2026)'
+      }).addTo(map);
+    } else if (!map.hasLayer(cpvLayer)) {
+      cpvLayer.addTo(map);
+    }
+    cpvLayer.bringToFront();
   }
 
   // =========================================================================
@@ -988,6 +1325,7 @@
     const coordsEl = document.getElementById('val-parcel-coords');
     const regionEl = document.getElementById('val-parcel-region');
     const statusBadge = document.getElementById('inspector-status-badge');
+    const zoomBtn = document.getElementById('btn-zoom-parcel');
 
     if (!inspector) return;
     inspector.classList.remove('hidden');
@@ -998,12 +1336,8 @@
 
     if (nameEl) {
       if (!info.isForest) {
-        const prefix = state.lang === 'ru'
-          ? 'Нелесной участок: '
-          : state.lang === 'pt'
-          ? 'Parcela não florestal: '
-          : 'Non-forest parcel: ';
-        nameEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">${prefix}</span>${info.name}`;
+        const prefix = t3('Нелесной участок: ', 'Parcela não florestal: ', 'Non-forest parcel: ');
+        nameEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">${escapeHtml(prefix)}</span>${escapeHtml(info.name)}`;
       } else {
         nameEl.textContent = info.name;
       }
@@ -1012,7 +1346,10 @@
     if (codeEl) codeEl.textContent = info.code;
 
     if (areaEl) {
-      const ha = p.Area_ha ? Number(p.Area_ha).toFixed(2) + ' ha' : 'N/A';
+      const locale = state.lang === 'ru' ? 'ru-RU' : state.lang === 'pt' ? 'pt-PT' : 'en-GB';
+      const ha = p.Area_ha != null && Number.isFinite(Number(p.Area_ha))
+        ? `${Number(p.Area_ha).toLocaleString(locale, { maximumFractionDigits: 2 })} ha`
+        : 'N/A';
       areaEl.textContent = ha;
     }
 
@@ -1024,25 +1361,28 @@
       statusBadge.classList.remove('badge-forest', 'badge-nonforest');
       if (info.isForest) {
         statusBadge.classList.add('badge-forest');
-        statusBadge.textContent = state.lang === 'ru' ? 'Лесной фонд DGT' : state.lang === 'pt' ? 'Floresta DGT' : 'DGT Forest Land';
+        statusBadge.textContent = t3('Лесной фонд DGT', 'Floresta DGT', 'DGT Forest Land');
       } else {
         statusBadge.classList.add('badge-nonforest');
-        statusBadge.textContent = state.lang === 'ru' ? 'Нелесной участок' : state.lang === 'pt' ? 'Solo Não Florestal' : 'Non-Forest Parcel';
+        statusBadge.textContent = t3('Нелесной участок', 'Solo Não Florestal', 'Non-Forest Parcel');
       }
     }
 
     let nearestLocName = 'Portugal Continental';
     if (latlng) {
-      let minDist = Infinity;
+      let minKm = Infinity;
       DATA.locations.forEach(loc => {
-        const d = Math.hypot(loc.lat - latlng.lat, loc.lng - latlng.lng);
-        if (d < minDist) {
-          minDist = d;
-          nearestLocName = loc.region ? `${loc.names[state.lang] || loc.names.pt} (${loc.region})` : loc.names[state.lang];
+        const km = haversineKm(latlng.lat, latlng.lng, loc.lat, loc.lng);
+        if (km < minKm) {
+          minKm = km;
+          const locName = loc.names[state.lang] || loc.names.pt;
+          const kmLabel = `~${Math.round(km)} km`;
+          nearestLocName = loc.region ? `${kmLabel} — ${locName} (${loc.region})` : `${kmLabel} — ${locName}`;
         }
       });
     }
     if (regionEl) regionEl.textContent = nearestLocName;
+    if (zoomBtn) zoomBtn.classList.remove('hidden');
   }
 
   // =========================================================================
@@ -1053,6 +1393,13 @@
     collapseSheetOnMobile();
     // COS land-cover parcels are a forests-mode feature
     if (state.mapMode === 'minerals') return;
+    const hintEl = document.getElementById('map-hint-instruction');
+    if (hintEl) hintEl.classList.add('hidden');
+
+    if (parcelAbort) { parcelAbort.abort(); parcelAbort = null; }
+    const reqId = ++parcelReqId;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    parcelAbort = ctrl;
 
     // Query a small window centred on the click. Leaflet draws in Web Mercator while the request
     // is EPSG:4326; with a whole-viewport bbox the linear pixel→latitude mapping drifts by
@@ -1078,21 +1425,21 @@
     const inspector = document.getElementById('parcel-inspector');
     const nameEl = document.getElementById('val-parcel-name');
     const coordsEl = document.getElementById('val-parcel-coords');
+    const zoomBtn = document.getElementById('btn-zoom-parcel');
 
     if (inspector) inspector.classList.remove('hidden');
-    if (nameEl) nameEl.textContent = state.lang === 'ru' ? 'Запрос к серверу DGT...' : 'A consultar DGT...';
+    if (nameEl) nameEl.textContent = t3('Запрос к серверу DGT...', 'A consultar DGT...', 'Querying DGT server...');
     if (coordsEl) coordsEl.textContent = `${e.latlng.lat.toFixed(4)}° N, ${Math.abs(e.latlng.lng).toFixed(4)}° W`;
+    if (zoomBtn) zoomBtn.classList.add('hidden');
     setInspectorMapsLink(e.latlng);
 
-    fetch(getFeatureInfoUrl)
+    fetch(getFeatureInfoUrl, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
       .then(json => {
+        if (reqId !== parcelReqId || state.mapMode === 'minerals') return;
         if (json && json.features && json.features.length > 0) {
           const feat = json.features[0];
           const p = feat.properties || {};
-
-          state.inspectedParcel = { feature: feat, latlng: e.latlng };
-          renderInspectedParcel(p, e.latlng);
 
           if (highlightParcelLayer) {
             map.removeLayer(highlightParcelLayer);
@@ -1106,6 +1453,9 @@
               dashArray: '3, 4'
             }
           }).addTo(map);
+
+          state.inspectedParcel = { feature: feat, latlng: e.latlng };
+          renderInspectedParcel(p, e.latlng);
         } else {
           state.inspectedParcel = null;
           const statusBadge = document.getElementById('inspector-status-badge');
@@ -1114,12 +1464,11 @@
             statusBadge.textContent = 'DGT COS 2025v1';
           }
           if (nameEl) {
-            nameEl.textContent =
-              state.lang === 'ru'
-                ? 'Вне классификации DGT / Водная поверхность'
-                : state.lang === 'pt'
-                ? 'Sem polígono DGT COS neste ponto / Água'
-                : 'No DGT COS polygon at this point / Water';
+            nameEl.textContent = t3(
+              'Вне классификации DGT / Водная поверхность',
+              'Sem polígono DGT COS neste ponto / Água',
+              'No DGT COS polygon at this point / Water'
+            );
           }
           const codeEl = document.getElementById('val-parcel-code');
           const areaEl = document.getElementById('val-parcel-area');
@@ -1127,6 +1476,7 @@
           if (codeEl) codeEl.textContent = '—';
           if (areaEl) areaEl.textContent = '—';
           if (regionEl) regionEl.textContent = 'Portugal Continental';
+          if (zoomBtn) zoomBtn.classList.add('hidden');
 
           if (highlightParcelLayer) {
             map.removeLayer(highlightParcelLayer);
@@ -1135,15 +1485,17 @@
         }
       })
       .catch(err => {
+        if (err && err.name === 'AbortError') return;
+        if (reqId !== parcelReqId) return;
         // Never invent a parcel class or area when the DGT server cannot be reached
         console.warn('GetFeatureInfo issue:', err);
         state.inspectedParcel = null;
         if (nameEl) {
-          nameEl.textContent = state.lang === 'ru'
-            ? 'Сервер DGT недоступен — данные участка не получены'
-            : state.lang === 'pt'
-            ? 'Servidor DGT indisponível — sem dados da parcela'
-            : 'DGT server unavailable — no parcel data received';
+          nameEl.textContent = t3(
+            'Сервер DGT недоступен — данные участка не получены',
+            'Servidor DGT indisponível — sem dados da parcela',
+            'DGT server unavailable — no parcel data received'
+          );
         }
         const statusBadge = document.getElementById('inspector-status-badge');
         if (statusBadge) {
@@ -1154,6 +1506,7 @@
           const el = document.getElementById(id);
           if (el) el.textContent = '—';
         });
+        if (zoomBtn) zoomBtn.classList.add('hidden');
         if (highlightParcelLayer) {
           map.removeLayer(highlightParcelLayer);
           highlightParcelLayer = null;
@@ -1187,21 +1540,24 @@
         badgeClass = 'pill-yellowing';
         emoji = '🍂';
         eventText = status.foliage.status === 'peak_yellow'
-          ? (state.lang === 'ru' ? 'Золотой пик' : 'Pico de ouro')
-          : (state.lang === 'ru' ? 'Желтеет' : 'A amarelar');
+          ? t3('Золотой пик', 'Pico de ouro', 'Golden peak')
+          : t3('Желтеет', 'A amarelar', 'Yellowing');
+      } else if (status.foliage && status.foliage.status === 'falling') {
+        emoji = '🍁';
+        eventText = t3('Листопад', 'Queda de folha', 'Leaf drop');
       } else if (status.foliage && status.foliage.status === 'fallen') {
         emoji = '🪵';
-        eventText = state.lang === 'ru' ? 'Листья опали' : 'Folhas no solo';
+        eventText = t3('Листья опали', 'Folhas no solo', 'Fallen leaves');
       } else if (status.isFlowering) {
         badgeClass = 'pill-blooming';
         emoji = '🌸';
-        const flSpecies = status.floweringSpecies.map(s => s.names[state.lang] || s.names.pt).slice(0, 2).join(', ');
-        eventText = `${state.lang === 'ru' ? 'Цветёт' : 'Floração'}: ${flSpecies}`;
+        const flSpecies = status.floweringSpecies.map(sp => sp.names[state.lang] || sp.names.pt).slice(0, 2).join(', ');
+        eventText = `${t3('Цветёт', 'Floração', 'Blooming')}: ${flSpecies}`;
       } else if (status.isFruiting) {
         badgeClass = 'pill-fruiting';
         emoji = '🌰';
-        const frSpecies = status.fruitingSpecies.map(s => s.names[state.lang] || s.names.pt).slice(0, 2).join(', ');
-        eventText = `${state.lang === 'ru' ? 'Плоды' : 'Fruto'}: ${frSpecies}`;
+        const frSpecies = status.fruitingSpecies.map(sp => sp.names[state.lang] || sp.names.pt).slice(0, 2).join(', ');
+        eventText = `${t3('Плоды', 'Fruto', 'Fruiting')}: ${frSpecies}`;
       } else {
         eventText = loc.elevationM ? `${loc.elevationM}m` : loc.region;
       }
@@ -1211,8 +1567,8 @@
       const pillHtml = `
         <div class="custom-marker-pill ${badgeClass}">
           <span>${emoji}</span>
-          <span class="marker-pill-name">${shortName}</span>
-          ${eventText ? `<span class="marker-pill-event">(${eventText})</span>` : ''}
+          <span class="marker-pill-name">${escapeHtml(shortName)}</span>
+          ${eventText ? `<span class="marker-pill-event">(${escapeHtml(eventText)})</span>` : ''}
         </div>
       `;
 
@@ -1230,7 +1586,7 @@
       const walkScore = loc.autumnWalkRating ? `⭐ ${loc.autumnWalkRating}/5` : '';
       const foliageLbl = status.foliage ? status.foliage.label[state.lang] : '';
 
-      const tooltipContent = `${fullTitle}${eventText ? ' • ' + eventText : ''}`;
+      const tooltipContent = `${escapeHtml(fullTitle)}${eventText ? ' • ' + escapeHtml(eventText) : ''}`;
       marker.bindTooltip(tooltipContent, {
         direction: 'top',
         offset: [0, -14],
@@ -1240,15 +1596,15 @@
 
       const popupContent = `
         <div class="custom-popup-content">
-          <h4 class="custom-popup-title">${fullTitle}</h4>
-          <p class="custom-popup-sub">${loc.region} • ${loc.elevationM}m ${walkScore ? '• ' + walkScore : ''}</p>
+          <h4 class="custom-popup-title">${escapeHtml(fullTitle)}</h4>
+          <p class="custom-popup-sub">${escapeHtml(loc.region)} • ${loc.elevationM}m ${walkScore ? '• ' + walkScore : ''}</p>
           <div style="margin: 6px 0; font-size: 0.76rem; color: #d8f3dc;">
-            <strong>${foliageEmoji(status.foliage.status)}${foliageLbl}</strong>
-            ${status.isFlowering ? '<br>🌸 ' + (state.lang === 'ru' ? 'Идет цветение: ' : 'Floração: ') + status.floweringSpecies.map(s => s.names[state.lang] || s.names.pt).join(', ') : ''}
-            ${status.isFruiting ? '<br>🌰 ' + (state.lang === 'ru' ? 'Спелые плоды: ' : 'Fruto: ') + status.fruitingSpecies.map(s => s.names[state.lang] || s.names.pt).join(', ') : ''}
+            <strong>${foliageIcon(status.foliage.status)}${escapeHtml(foliageLbl)}</strong>
+            ${status.isFlowering ? '<br>🌸 ' + t3('Идет цветение: ', 'Floração: ', 'Blooming: ') + escapeHtml(status.floweringSpecies.map(sp => sp.names[state.lang] || sp.names.pt).join(', ')) : ''}
+            ${status.isFruiting ? '<br>🌰 ' + t3('Спелые плоды: ', 'Fruto: ', 'Fruiting: ') + escapeHtml(status.fruitingSpecies.map(sp => sp.names[state.lang] || sp.names.pt).join(', ')) : ''}
           </div>
-          <button class="custom-popup-btn" onclick="window.florestasApp.openLocationModal('${loc.id}')">
-            ${state.lang === 'ru' ? 'Подробно & Маршруты' : state.lang === 'pt' ? 'Ver Detalhes & Trilhos' : 'View Details & Trails'}
+          <button class="custom-popup-btn" onclick="window.florestasApp.openLocationModal('${escapeHtml(loc.id)}')">
+            ${t3('Подробно & Маршруты', 'Ver Detalhes & Trilhos', 'View Details & Trails')}
           </button>
           <a class="popup-gmaps-link" href="${googleMapsUrl(loc.lat, loc.lng)}" target="_blank" rel="noopener">📍 ${googleMapsLabel()} ↗</a>
         </div>
@@ -1276,7 +1632,7 @@
     const periodKey = `${state.month}.${decadeNum}`;
 
     if (periodTag) {
-      periodTag.textContent = `${MONTH_NAMES[state.lang][state.month - 1].split('•')[1].trim()} (${decadeNum === 1 ? '1–10' : decadeNum === 2 ? '11–20' : '21–31'})`;
+      periodTag.textContent = `${MONTHS_SHORT[state.lang][state.month - 1]} ${decadeNum === 1 ? '1–10' : decadeNum === 2 ? '11–20' : '21–31'}`;
     }
 
     const fruitingSpecies = DATA.species.filter(s => s.phenology.fruitingMonths.indexOf(state.month) !== -1);
@@ -1284,6 +1640,14 @@
     const deciduousSpecies = DATA.species.filter(s => s.leafType === 'deciduous');
 
     const s = UI_STRINGS[state.lang];
+    const habitatOnlyHint = t3(
+      'Нет отдельного класса COS (показаны местообитания)',
+      'Sem classe COS própria (mostram-se habitats)',
+      'No dedicated COS class (shows habitats)'
+    );
+
+    const shortName = sp => (sp.names[state.lang] || sp.names.pt).split('(')[0].trim();
+    const proxyBadge = sp => (!DATA.isCosMappable(sp) ? ` <span class="proxy-hint" title="${escapeHtml(habitatOnlyHint)}">◦</span>` : '');
 
     let html = '';
 
@@ -1294,13 +1658,13 @@
           <div class="active-pheno-section-title">${s.sectionFruiting}</div>
           <div class="active-pheno-pills-row">
             ${fruitingSpecies.map(sp => {
-              const common = sp.names[state.lang] || sp.names.pt;
               const detail = sp.phenomenonDetails && sp.phenomenonDetails.fruiting ? sp.phenomenonDetails.fruiting[state.lang] : '';
               const isSelected = state.specificSpecies === sp.id;
+              const tip = !DATA.isCosMappable(sp) ? `${detail ? detail + ' — ' : ''}${habitatOnlyHint}` : detail;
               return `
-                <button class="active-species-pill ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${detail}">
-                  <span>${sp.icon || '🌰'}</span>
-                  <span><strong>${common}</strong>${detail ? ' — ' + detail : ''}</span>
+                <button type="button" class="active-species-pill ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${escapeHtml(tip)}">
+                  <span aria-hidden="true">${sp.icon || '🌰'}</span>
+                  <span><strong>${escapeHtml(shortName(sp))}</strong>${proxyBadge(sp)}</span>
                 </button>
               `;
             }).join('')}
@@ -1316,13 +1680,13 @@
           <div class="active-pheno-section-title" style="color: #f472b6;">${s.sectionFlowering}</div>
           <div class="active-pheno-pills-row">
             ${floweringSpecies.map(sp => {
-              const common = sp.names[state.lang] || sp.names.pt;
               const detail = sp.phenomenonDetails && sp.phenomenonDetails.flowering ? sp.phenomenonDetails.flowering[state.lang] : '';
               const isSelected = state.specificSpecies === sp.id;
+              const tip = !DATA.isCosMappable(sp) ? `${detail ? detail + ' — ' : ''}${habitatOnlyHint}` : detail;
               return `
-                <button class="active-species-pill pill-blooming ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${detail}">
-                  <span>🌸</span>
-                  <span><strong>${common}</strong>${detail ? ' — ' + detail : ''}</span>
+                <button type="button" class="active-species-pill pill-blooming ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${escapeHtml(tip)}">
+                  <span aria-hidden="true">🌸</span>
+                  <span><strong>${escapeHtml(shortName(sp))}</strong>${proxyBadge(sp)}</span>
                 </button>
               `;
             }).join('')}
@@ -1331,23 +1695,30 @@
       `;
     }
 
-    // 3. Foliage section (Autumn)
+    // 3. Foliage section (Autumn / Winter)
     if (deciduousSpecies.length > 0) {
+      const shortFolStatus = st => {
+        if (st === 'peak_yellow') return t3('пик', 'pico', 'peak');
+        if (st === 'yellowing') return t3('желтеет', 'amarelo', 'yellow');
+        if (st === 'falling') return t3('опадает', 'queda', 'drop');
+        if (st === 'fallen') return t3('опала', 'nua', 'bare');
+        return t3('зел.', 'verde', 'green');
+      };
       html += `
         <div class="active-pheno-section">
           <div class="active-pheno-section-title" style="color: #fbbf24;">${s.sectionFoliage}</div>
           <div class="active-pheno-pills-row">
             ${deciduousSpecies.map(sp => {
-              const common = sp.names[state.lang] || sp.names.pt;
               const fol = DATA.getNationalAutumnStatus(sp, periodKey);
-              const folLbl = fol ? fol.label[state.lang] : '';
-              const zoneHint = fol && fol.statuses.length > 1 ? ` (${ZONE_NAMES[state.lang][fol.zone]})` : '';
-              const zoneDetail = fol ? fol.byZone.map(z => `${ZONE_NAMES[state.lang][z.zone]}: ${z.label[state.lang]}`).join('\n') : '';
+              const zoneDetail = (fol ? fol.byZone.map(z => `${ZONE_NAMES[state.lang][z.zone]}: ${z.label[state.lang]}`).join('\n') : '') +
+                (!DATA.isCosMappable(sp) ? `\n${habitatOnlyHint}` : '');
               const isSelected = state.specificSpecies === sp.id;
+              const fIcon = fol ? foliageIcon(fol.status).trim() : '🌿';
+              const tag = fol ? shortFolStatus(fol.status) : '';
               return `
-                <button class="active-species-pill ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${zoneDetail}">
-                  <span>🍂</span>
-                  <span><strong>${common}</strong>: ${folLbl}${zoneHint}</span>
+                <button type="button" class="active-species-pill ${isSelected ? 'selected' : ''}" onclick="window.florestasApp.filterBySpecies('${sp.id}')" title="${escapeHtml(zoneDetail)}">
+                  <span aria-hidden="true">${fIcon}</span>
+                  <span><strong>${escapeHtml(shortName(sp))}</strong>${proxyBadge(sp)}${tag ? ` <span class="pill-fol-tag">${escapeHtml(tag)}</span>` : ''}</span>
                 </button>
               `;
             }).join('')}
@@ -1363,42 +1734,53 @@
   // Live iNaturalist Observations
   // =========================================================================
   function loadInatObservations() {
-    if (!map || !inatLayerGroup) return;
+    if (!map || !inatLayerGroup || !state.inatLiveEnabled || state.mapMode === 'minerals') return;
+
+    if (inatMapAbort) { inatMapAbort.abort(); inatMapAbort = null; }
+    const reqId = ++inatMapReqId;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    inatMapAbort = ctrl;
 
     inatLayerGroup.clearLayers();
 
     const inatStatusText = document.getElementById('txt-inat-status');
     if (inatStatusText) {
-      inatStatusText.textContent = state.lang === 'ru' ? 'iNaturalist: Загрузка...' : 'iNaturalist: A carregar...';
+      inatStatusText.textContent = 'iNat: …';
     }
 
     let taxonParam = '50868,121763,82689,82723,54227,1520309,56037,56038';
     if (state.specificSpecies !== 'all') {
       const selectedSp = DATA.getSpeciesById(state.specificSpecies);
       if (selectedSp && selectedSp.inatTaxonId) {
-        taxonParam = selectedSp.inatTaxonId;
+        taxonParam = String(selectedSp.inatTaxonId);
       }
     }
 
     const inatUrl =
       `https://api.inaturalist.org/v1/observations?place_id=7122&` +
-      `taxon_id=${taxonParam}&quality_grade=research&photos=true&per_page=45&order_by=observed_on`;
+      `taxon_id=${encodeURIComponent(taxonParam)}&quality_grade=research&photos=true&per_page=45&order_by=observed_on`;
 
-    fetch(inatUrl)
+    fetch(inatUrl, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
       .then(data => {
+        if (reqId !== inatMapReqId || !state.inatLiveEnabled || state.mapMode === 'minerals') return;
         if (!data || !data.results) return;
+
+        inatLayerGroup.clearLayers();
 
         data.results.forEach(obs => {
           if (!obs.geojson || !obs.geojson.coordinates) return;
 
           const lng = obs.geojson.coordinates[0];
           const lat = obs.geojson.coordinates[1];
-          const photoUrl = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : null;
+          const rawPhoto = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+          const photoUrl = safeHttpUrl(rawPhoto);
+          const obsUri = safeHttpUrl(obs.uri) || 'https://www.inaturalist.org/';
           const spName = obs.taxon ? obs.taxon.name : 'Plantae';
           const commonName = obs.taxon && obs.taxon.preferred_common_name ? obs.taxon.preferred_common_name : spName;
           const observer = obs.user ? obs.user.login : 'iNaturalist';
-          const obsDate = obs.observed_on || '2025/2026';
+          const obsDate = obs.observed_on || '—';
+          const placeGuess = obs.place_guess || 'Portugal';
 
           const inatIcon = L.divIcon({
             html: `
@@ -1416,13 +1798,13 @@
 
           const popupHtml = `
             <div style="width: 220px; font-size: 0.78rem;">
-              ${photoUrl ? `<img src="${photoUrl}" style="width: 100%; height: 130px; object-fit: cover; border-radius: 6px; margin-bottom: 6px;" alt="${spName}">` : ''}
-              <div style="font-weight: 700; color: #f4ede4; font-size: 0.88rem;">${commonName}</div>
-              <div style="font-style: italic; color: #9eb5aa; font-size: 0.72rem; margin-bottom: 4px;">${spName}</div>
-              <div style="color: #d8f3dc; font-size: 0.72rem;">📍 ${obs.place_guess || 'Portugal'}</div>
-              <div style="color: #6b8277; font-size: 0.68rem; margin-top: 4px;">👤 @${observer} • 🗓️ ${obsDate}</div>
-              <a href="${obs.uri}" target="_blank" rel="noopener" style="display: inline-block; margin-top: 6px; font-size: 0.72rem; color: #f59e0b; font-weight: 600;">
-                ${state.lang === 'ru' ? 'Открыть в iNaturalist ↗' : state.lang === 'pt' ? 'Ver no iNaturalist ↗' : 'View on iNaturalist ↗'}
+              ${photoUrl ? `<img src="${escapeHtml(photoUrl)}" style="width: 100%; height: 130px; object-fit: cover; border-radius: 6px; margin-bottom: 6px;" alt="${escapeHtml(spName)}">` : ''}
+              <div style="font-weight: 700; color: #f4ede4; font-size: 0.88rem;">${escapeHtml(commonName)}</div>
+              <div style="font-style: italic; color: #9eb5aa; font-size: 0.72rem; margin-bottom: 4px;">${escapeHtml(spName)}</div>
+              <div style="color: #d8f3dc; font-size: 0.72rem;">📍 ${escapeHtml(placeGuess)}</div>
+              <div style="color: #6b8277; font-size: 0.68rem; margin-top: 4px;">👤 @${escapeHtml(observer)} • 🗓️ ${escapeHtml(obsDate)}</div>
+              <a href="${escapeHtml(obsUri)}" target="_blank" rel="noopener" style="display: inline-block; margin-top: 6px; font-size: 0.72rem; color: #f59e0b; font-weight: 600;">
+                ${t3('Открыть в iNaturalist ↗', 'Ver no iNaturalist ↗', 'View on iNaturalist ↗')}
               </a>
             </div>
           `;
@@ -1431,18 +1813,15 @@
           inatMarker.addTo(inatLayerGroup);
         });
 
-        if (inatStatusText) {
-          inatStatusText.textContent =
-            state.lang === 'ru'
-              ? `iNaturalist: ${data.results.length} фото`
-              : `iNaturalist: ${data.results.length} obs.`;
-        }
+        inatLastCount = data.results.length;
+        updateInatStatusLabel();
       })
       .catch(err => {
+        if (err && err.name === 'AbortError') return;
+        if (reqId !== inatMapReqId) return;
         console.warn('Failed to load iNaturalist live stream:', err);
-        if (inatStatusText) {
-          inatStatusText.textContent = 'iNaturalist: Offline';
-        }
+        inatLastCount = 'error';
+        updateInatStatusLabel();
       });
   }
 
@@ -1469,6 +1848,7 @@
       const status = computeLocationStatus(loc, state.month, state.decade);
       const title = loc.names[state.lang] || loc.names.pt;
       const walkScore = loc.autumnWalkRating ? `⭐ ${loc.autumnWalkRating}/5` : '';
+      const locateTitle = UI_STRINGS[state.lang].ariaLocatePlace;
 
       let foliageClass = '';
       if (status.foliage && (status.foliage.status === 'yellowing' || status.foliage.status === 'peak_yellow')) {
@@ -1476,19 +1856,24 @@
       }
 
       return `
-        <div class="location-item-card" onclick="window.florestasApp.openLocationModal('${loc.id}')">
-          <div class="location-header-row">
-            <div>
-              <div class="location-name">${title}</div>
-              <div class="location-region">${loc.region} • ${loc.elevationM}m</div>
+        <div class="location-item-card" data-loc-card="${escapeHtml(loc.id)}">
+          <button type="button" class="location-card-main" data-loc-id="${escapeHtml(loc.id)}">
+            <div class="location-header-row">
+              <div>
+                <div class="location-name">${escapeHtml(title)}</div>
+                <div class="location-region">${escapeHtml(loc.region)} • ${loc.elevationM}m</div>
+              </div>
+              ${walkScore ? `<span class="tag-badge badge-yellowing" title="${escapeHtml(UI_STRINGS[state.lang].walkScore)}">${walkScore}</span>` : ''}
             </div>
-            ${walkScore ? `<span class="tag-badge badge-yellowing" title="${UI_STRINGS[state.lang].walkScore}">${walkScore}</span>` : ''}
-          </div>
-          <div class="location-tags-row">
-            <span class="tag-badge ${foliageClass}">${foliageEmoji(status.foliage.status)}${status.foliage.label[state.lang]}</span>
-            ${status.isFlowering ? `<span class="tag-badge badge-flowering">🌸 ${state.lang === 'ru' ? 'Цветет' : 'Floração'}</span>` : ''}
-            ${status.isFruiting ? `<span class="tag-badge badge-fruiting">🌰 ${state.lang === 'ru' ? 'Плодоносит' : 'Frutificação'}</span>` : ''}
-          </div>
+            <div class="location-tags-row">
+              <span class="tag-badge ${foliageClass}">${foliageIcon(status.foliage.status)}${escapeHtml(status.foliage.label[state.lang])}</span>
+              ${status.isFlowering ? `<span class="tag-badge badge-flowering">🌸 ${t3('Цветёт', 'Floração', 'Blooming')}</span>` : ''}
+              ${status.isFruiting ? `<span class="tag-badge badge-fruiting">🌰 ${t3('Плодоносит', 'Frutificação', 'Fruiting')}</span>` : ''}
+            </div>
+          </button>
+          <button type="button" class="btn-card-locate" data-locate-id="${escapeHtml(loc.id)}" title="${escapeHtml(locateTitle)}" aria-label="${escapeHtml(locateTitle)}: ${escapeHtml(title)}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+          </button>
         </div>
       `;
     }).join('');
@@ -1523,23 +1908,37 @@
         foliageStatus = DATA.getNationalAutumnStatus(sp, periodKey);
       }
 
+      const leafLabel = sp.leafType === 'evergreen'
+        ? t3('Вечнозелёный', 'Perene', 'Evergreen')
+        : t3('Листопадный', 'Caducifólio', 'Deciduous');
+
       return `
-        <div class="species-item-card" onclick="window.florestasApp.openSpeciesModal('${sp.id}')">
+        <button type="button" class="species-item-card" data-sp-id="${escapeHtml(sp.id)}">
           <div class="species-card-top">
             <div>
-              <div class="species-common-name">${sp.icon || '🌳'} ${commonName}</div>
-              <div class="species-latin-name">${sp.scientificName}</div>
+              <div class="species-common-name">${sp.icon || '🌳'} ${escapeHtml(commonName)}</div>
+              <div class="species-latin-name">${escapeHtml(sp.scientificName)}</div>
             </div>
             ${sp.sharePct ? `<span class="mono-badge">${sp.sharePct}% IFN6</span>` : ''}
           </div>
           <div class="location-tags-row">
-            ${foliageStatus && foliageStatus.status !== 'green' ? `<span class="tag-badge badge-yellowing">🍂 ${foliageStatus.label[state.lang]}</span>` : `<span class="tag-badge">🌿 ${sp.leafType === 'evergreen' ? (state.lang === 'ru' ? 'Вечнозеленый' : 'Perene') : (state.lang === 'ru' ? 'Листопадный' : 'Caducifólio')}</span>`}
-            ${isFlowering ? `<span class="tag-badge badge-flowering">🌸 ${state.lang === 'ru' ? 'Цветет' : 'Floração'}</span>` : ''}
-            ${isFruiting ? `<span class="tag-badge badge-fruiting">🌰 ${state.lang === 'ru' ? 'Созревание' : 'Fruto'}</span>` : ''}
+            ${foliageStatus && foliageStatus.status !== 'green'
+              ? `<span class="tag-badge ${foliageStatus.status === 'yellowing' || foliageStatus.status === 'peak_yellow' ? 'badge-yellowing' : ''}">${foliageIcon(foliageStatus.status)}${escapeHtml(foliageStatus.label[state.lang])}</span>`
+              : `<span class="tag-badge">🌿 ${leafLabel}</span>`}
+            ${isFlowering ? `<span class="tag-badge badge-flowering">🌸 ${t3('Цветёт', 'Floração', 'Blooming')}</span>` : ''}
+            ${isFruiting ? `<span class="tag-badge badge-fruiting">🌰 ${t3('Плоды', 'Fruto', 'Fruiting')}</span>` : ''}
           </div>
-        </div>
+        </button>
       `;
     }).join('');
+  }
+
+  function resolveStatSpeciesName(id) {
+    const sp = DATA.getSpeciesById(id);
+    if (sp) return sp.names[state.lang] || sp.names.pt;
+    const grp = IFN6_GROUP_NAMES[id];
+    if (grp) return grp[state.lang] || grp.pt;
+    return id;
   }
 
   function renderStatsPanel() {
@@ -1548,50 +1947,93 @@
 
     const stats = DATA.regionalStats;
     const s = UI_STRINGS[state.lang];
+    const totals = stats.speciesNationalTotals || [];
+    const maxPct = Math.max(...totals.map(d => d.sharePct || 0), 1);
+    const barColors = {
+      eucalyptus_globulus: '#0284c7',
+      quercus_suber: '#15803d',
+      pinus_pinaster: '#0f766e',
+      quercus_rotundifolia: '#40916c',
+      pinus_pinea: '#0d9488',
+      quercus_deciduous: '#b45309',
+      castanea_sativa: '#d97706',
+      other_broadleaves: '#65a30d',
+      other_conifers: '#047857',
+      open_woodland_riparian: '#64748b'
+    };
+
+    const byId = {};
+    totals.forEach(d => { byId[d.id] = d; });
+    const kHa = id => (byId[id] ? `${Math.round(byId[id].areaHa / 1000)}k ha` : '—');
+    const spPct = id => (byId[id] ? `${byId[id].sharePct}%` : '');
 
     container.innerHTML = `
       <div class="stats-card">
         <div class="stats-card-header">
           <span class="stats-card-title">${s.statNationalTitle}</span>
-          <span class="stats-badge">ICNF 2019 / DGT 2025</span>
+          <span class="stats-badge">ICNF ${stats.inventoryYear}</span>
         </div>
         <p class="stats-card-desc">${s.statNationalDesc}</p>
         <div class="stats-metrics-grid">
           <div class="stat-metric-box">
-            <span class="metric-val">35.8%</span>
-            <span class="metric-lbl">${state.lang === 'ru' ? 'Площадь лесов Португалии' : state.lang === 'pt' ? 'Área Florestal Nacional' : 'National Forest Cover'}</span>
+            <span class="metric-val">${stats.nationalForestCoveragePct}%</span>
+            <span class="metric-lbl">${s.statLblCover}</span>
           </div>
           <div class="stat-metric-box">
-            <span class="metric-val">845k ha</span>
-            <span class="metric-lbl">${state.lang === 'ru' ? 'Эвкалипт (26.2%)' : 'Eucalipto (26.2%)'}</span>
+            <span class="metric-val">${kHa('eucalyptus_globulus')}</span>
+            <span class="metric-lbl">${escapeHtml(resolveStatSpeciesName('eucalyptus_globulus'))} (${spPct('eucalyptus_globulus')})</span>
           </div>
           <div class="stat-metric-box">
-            <span class="metric-val">720k ha</span>
-            <span class="metric-lbl">${state.lang === 'ru' ? 'Пробковый дуб (22.3%)' : 'Sobreiro / Montado (22.3%)'}</span>
+            <span class="metric-val">${kHa('quercus_suber')}</span>
+            <span class="metric-lbl">${escapeHtml(resolveStatSpeciesName('quercus_suber'))} (${spPct('quercus_suber')})</span>
           </div>
           <div class="stat-metric-box">
-            <span class="metric-val">713k ha</span>
-            <span class="metric-lbl">${state.lang === 'ru' ? 'Приморская сосна (22.1%)' : 'Pinheiro-bravo (22.1%)'}</span>
+            <span class="metric-val">${kHa('pinus_pinaster')}</span>
+            <span class="metric-lbl">${escapeHtml(resolveStatSpeciesName('pinus_pinaster'))} (${spPct('pinus_pinaster')})</span>
           </div>
         </div>
       </div>
 
       <div class="stats-card" style="margin-top: 10px;">
         <div class="stats-card-header">
-          <span class="stats-card-title">${state.lang === 'ru' ? 'Лесистость по регионам NUTS II' : state.lang === 'pt' ? 'Distribuição Regional NUTS II' : 'Regional NUTS II Distribution'}</span>
+          <span class="stats-card-title">${s.statSpeciesChartTitle}</span>
+        </div>
+        <div class="stats-bar-list">
+          ${totals.map(d => {
+            const spObj = DATA.getSpeciesById(d.id);
+            const name = resolveStatSpeciesName(d.id);
+            const pctWidth = Math.max(2, (d.sharePct / maxPct) * 100);
+            const fill = barColors[d.id] || '#52b788';
+            const inner = `
+              <div class="stats-bar-head">
+                <span class="stats-bar-name">${escapeHtml(name)}</span>
+                <span class="stats-bar-val mono">${d.sharePct}% · ${Math.round(d.areaHa / 1000)}k ha</span>
+              </div>
+              <div class="stats-bar-track">
+                <div class="stats-bar-fill" style="width:${pctWidth.toFixed(1)}%; background:${fill};"></div>
+              </div>`;
+            return spObj
+              ? `<button type="button" class="stats-bar-row stats-bar-clickable" data-stat-sp="${escapeHtml(d.id)}" title="${escapeHtml(s.btnFilterSpeciesMap)}">${inner}</button>`
+              : `<div class="stats-bar-row">${inner}</div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="stats-card" style="margin-top: 10px;">
+        <div class="stats-card-header">
+          <span class="stats-card-title">${s.statRegionalTitle}</span>
         </div>
         <div class="pills-grid" style="margin-top: 8px;">
           ${stats.nutsII.map(r => `
             <div style="background: var(--bg-dark-inset); padding: 8px; border-radius: 6px; border: 1px solid var(--border-subtle);">
               <div style="display: flex; justify-content: space-between; font-weight: 600; font-size: 0.82rem; color: #f4ede4;">
-                <span>${r.names[state.lang] || r.names.pt}</span>
+                <span>${escapeHtml(r.names[state.lang] || r.names.pt)}</span>
                 <span class="mono" style="color: #74c69d;">${r.forestCoveragePct}%</span>
               </div>
               <div style="font-size: 0.72rem; color: #9eb5aa; margin-top: 2px;">
-                ${(r.totalForestHa / 1000).toFixed(0)}k ha • ${r.dominantSpecies.map(d => {
-                  const sp = DATA.getSpeciesById(d.id);
-                  return (sp ? (sp.names[state.lang] || sp.names.pt) : d.id) + ' (' + d.sharePct + '%)';
-                }).slice(0, 2).join(', ')}
+                ${(r.totalForestHa / 1000).toFixed(0)}k ha • ${r.dominantSpecies.slice(0, 3).map(d => {
+                  return escapeHtml(resolveStatSpeciesName(d.id)) + ' (' + d.sharePct + '%)';
+                }).join(', ')}
               </div>
             </div>
           `).join('')}
@@ -1637,6 +2079,53 @@
     return Object.keys(FILTER_PRESETS).find(k => same(state.forestTypes, FILTER_PRESETS[k].types) && same(state.phenoStates, FILTER_PRESETS[k].phenos)) || null;
   }
 
+  function updateFilterBadges() {
+    const forestCount = state.specificSpecies !== 'all' ? 1 : (state.forestTypes.size + state.phenoStates.size);
+    const fBadge = document.getElementById('badge-active-filters');
+    if (fBadge) {
+      fBadge.textContent = String(forestCount);
+      fBadge.classList.toggle('hidden', forestCount === 0);
+    }
+    const sideReset = document.getElementById('btn-sidebar-reset-filters');
+    if (sideReset) sideReset.classList.toggle('hidden', forestCount === 0);
+
+    const spBadge = document.getElementById('badge-selected-species');
+    const spDetails = document.getElementById('details-specific-species');
+    if (spBadge) {
+      if (state.specificSpecies !== 'all') {
+        const sp = DATA.getSpeciesById(state.specificSpecies);
+        spBadge.textContent = sp ? (sp.names[state.lang] || sp.names.pt).split('(')[0].trim() : '';
+        spBadge.classList.remove('hidden');
+        if (spDetails) spDetails.open = true;
+      } else {
+        spBadge.textContent = '';
+        spBadge.classList.add('hidden');
+      }
+    }
+
+    const layerTag = document.getElementById('tag-layers-summary');
+    if (layerTag) {
+      const parts = [];
+      if (state.wmsEnabled) parts.push(`COS ${Math.round(state.wmsOpacity * 100)}%`);
+      else parts.push(t3('COS выкл.', 'COS off', 'COS off'));
+      if (state.cpvEnabled) parts.push('CPV');
+      if (state.inatLiveEnabled) parts.push('iNat');
+      layerTag.textContent = parts.join(' · ');
+    }
+
+    const m = state.minerals;
+    const minCount =
+      Object.values(m.layers).filter(v => !v).length +
+      (m.areaGroups !== null ? 1 : 0) +
+      (m.group !== 'all' ? 1 : 0) +
+      (m.substance !== 'all' ? 1 : 0);
+    const mBadge = document.getElementById('badge-min-filters');
+    if (mBadge) {
+      mBadge.textContent = String(minCount);
+      mBadge.classList.toggle('hidden', minCount === 0);
+    }
+  }
+
   function syncFilterButtons(flash) {
     document.querySelectorAll('#filter-forest-type .forest-filter-btn').forEach(b => {
       const t = b.getAttribute('data-type');
@@ -1658,6 +2147,7 @@
       t.classList.toggle('active', on);
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    updateFilterBadges();
   }
 
   function applyFilters(opts) {
@@ -1699,6 +2189,12 @@
     const fs = FILTER_STRINGS[state.lang] || FILTER_STRINGS.pt;
     [['txt-mode-all-sub', fs.presetAll], ['txt-mode-autumn-sub', fs.presetAutumn], ['txt-mode-blooming-sub', fs.presetBlooming], ['txt-filter-hint', fs.hint]]
       .forEach(([id, txt]) => { const e = document.getElementById(id); if (e) e.textContent = txt; });
+    const pAll = document.getElementById('tab-mode-all');
+    const pAut = document.getElementById('tab-mode-autumn');
+    const pBlm = document.getElementById('tab-mode-blooming');
+    if (pAll) pAll.title = fs.presetAll;
+    if (pAut) pAut.title = fs.presetAutumn;
+    if (pBlm) pBlm.title = fs.presetBlooming;
   }
 
   function filterBySpecies(spId) {
@@ -1723,9 +2219,29 @@
     renderSpeciesList(getFilteredSpecies());
     renderQuickSpeciesPills();
     renderActivePhenomenonCard();
+
+    if (state.inatLiveEnabled && state.mapMode === 'forests') {
+      loadInatObservations();
+    }
   }
 
   function resetAllFilters() {
+    if (state.mapMode === 'minerals') {
+      state.minerals.layers = { minerals: true, cave: true, cave_mce: true, mine: true, mine_abandoned: true };
+      state.minerals.areaGroups = null;
+      state.minerals.group = 'all';
+      state.minerals.substance = 'all';
+      state.minerals.query = '';
+      const searchEl = document.getElementById('input-min-search');
+      const clearMinBtn = document.getElementById('btn-clear-min-search');
+      if (searchEl) searchEl.value = '';
+      if (clearMinBtn) clearMinBtn.classList.add('hidden');
+      renderMineralsPanel({ skipList: true });
+      renderAreasLayer();
+      refreshMinerals();
+      return;
+    }
+
     state.forestTypes = new Set();
     state.phenoStates = new Set();
     state.specificSpecies = 'all';
@@ -1739,40 +2255,116 @@
     renderSpeciesList(getFilteredSpecies());
     renderQuickSpeciesPills();
     renderActivePhenomenonCard();
+
+    if (state.inatLiveEnabled && state.mapMode === 'forests') {
+      loadInatObservations();
+    }
   }
 
   // =========================================================================
   // Modals Management
   // =========================================================================
-  function openLocationModal(locId) {
+  function formatDetailPeriodHeading() {
+    const monthName = MONTH_NAMES[state.lang][state.month - 1].split('•')[1].trim();
+    const range = state.decade === 'early' ? '1–10' : state.decade === 'mid' ? '11–20' : '21–31';
+    return t3(`Состояние: ${monthName} (${range})`, `Estado: ${monthName} (${range})`, `Status: ${monthName} (${range})`);
+  }
+
+  function foliageIcon(statusKey) {
+    if (statusKey === 'evergreen') return '🌿 ';
+    if (statusKey === 'unknown') return '❔ ';
+    if (statusKey === 'falling') return '🍁 ';
+    if (statusKey === 'fallen') return '🪵 ';
+    return '🍂 ';
+  }
+
+  function renderLocationSourcesSection(loc) {
+    const sec = document.getElementById('detail-section-sources');
+    const content = document.getElementById('detail-sources-content');
+    const summary = document.getElementById('txt-detail-sources-summary');
+    if (!sec || !content) return;
+
+    const hasSources = Array.isArray(loc && loc.sources) && loc.sources.length > 0;
+    const hasNotes = !!(loc && loc.sourceNotes);
+    if (!hasSources && !hasNotes) {
+      sec.classList.add('hidden');
+      content.innerHTML = '';
+      return;
+    }
+
+    if (summary) summary.textContent = UI_STRINGS[state.lang].detailSourcesSummary;
+    let html = '';
+    if (hasSources) {
+      html += '<ul class="detail-sources-list">' + loc.sources.map(src => {
+        const str = String(src || '');
+        const urlMatch = str.match(/^(https?:\/\/[^\s)]+)(.*)$/i);
+        if (urlMatch && safeHttpUrl(urlMatch[1])) {
+          const url = urlMatch[1];
+          const extra = urlMatch[2] || '';
+          return `<li><a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>${escapeHtml(extra)}</li>`;
+        }
+        return `<li>${escapeHtml(str)}</li>`;
+      }).join('') + '</ul>';
+    }
+    if (hasNotes) {
+      html += `<p class="detail-source-notes">${escapeHtml(loc.sourceNotes)}</p>`;
+    }
+    content.innerHTML = html;
+    sec.classList.remove('hidden');
+  }
+
+  function openLocationModal(locId, opts) {
     const loc = DATA.getLocationById(locId);
     if (!loc) return;
 
     state.selectedLocation = loc;
+    state.selectedSpecies = null;
     const status = computeLocationStatus(loc, state.month, state.decade);
 
     const modal = document.getElementById('modal-detail');
     if (!modal) return;
+    const s = UI_STRINGS[state.lang];
 
     document.getElementById('detail-title').textContent = loc.names[state.lang] || loc.names.pt;
-    document.getElementById('detail-subtitle').textContent =
-      `${loc.region} • ${UI_STRINGS[state.lang].elevation}: ${loc.elevationM}m • ${loc.autumnWalkRating ? '⭐ ' + loc.autumnWalkRating + '/5' : ''}`;
+    const subtitleParts = [
+      loc.region,
+      `${s.elevation}: ${loc.elevationM}m`
+    ];
+    if (loc.autumnWalkRating) subtitleParts.push(`⭐ ${loc.autumnWalkRating}/5`);
+    document.getElementById('detail-subtitle').textContent = subtitleParts.join(' • ');
     document.getElementById('detail-description').textContent = loc.summary[state.lang] || loc.summary.pt;
 
-    document.getElementById('detail-category').textContent =
-      UI_STRINGS[state.lang]['forest' + (loc.dominantCategory.charAt(0).toUpperCase() + loc.dominantCategory.slice(1))] || loc.dominantCategory;
+    const catObj = CATEGORY_LABELS[loc.dominantCategory];
+    document.getElementById('detail-category').textContent = catObj ? (catObj[state.lang] || catObj.pt) : loc.dominantCategory;
     document.getElementById('detail-foliage-status').textContent =
-      `${foliageEmoji(status.foliage.status)}${status.foliage.label[state.lang]}`;
+      `${foliageIcon(status.foliage.status)}${status.foliage.label[state.lang]}`;
+
+    const nowHeading = document.getElementById('txt-detail-now-heading');
+    if (nowHeading) nowHeading.textContent = formatDetailPeriodHeading();
+
+    const trailsHeading = document.getElementById('txt-detail-trails-heading');
+    if (trailsHeading) trailsHeading.textContent = s.detailTrailsHeading;
+
+    const locateBtnTxt = document.getElementById('txt-btn-locate-map');
+    if (locateBtnTxt) locateBtnTxt.textContent = s.btnLocateMap;
+
+    const gmapsBtn = document.getElementById('btn-detail-gmaps');
+    const gmapsTxt = document.getElementById('txt-btn-detail-gmaps');
+    if (gmapsBtn) {
+      gmapsBtn.href = googleMapsUrl(loc.lat, loc.lng);
+      gmapsBtn.classList.remove('hidden');
+    }
+    if (gmapsTxt) gmapsTxt.textContent = googleMapsLabel();
 
     document.getElementById('detail-box-foliage').textContent = status.foliage.label[state.lang];
     document.getElementById('detail-box-flowering').textContent =
       status.isFlowering
-        ? status.floweringSpecies.map(s => s.names[state.lang] || s.names.pt).join(', ')
-        : (state.lang === 'ru' ? 'Нет активного цветения' : state.lang === 'pt' ? 'Sem floração nesta época' : 'Nothing flowering now');
+        ? status.floweringSpecies.map(sp => sp.names[state.lang] || sp.names.pt).join(', ')
+        : t3('Нет активного цветения', 'Sem floração nesta época', 'Nothing flowering now');
     document.getElementById('detail-box-fruiting').textContent =
       status.isFruiting
-        ? status.fruitingSpecies.map(s => s.names[state.lang] || s.names.pt).join(', ')
-        : (state.lang === 'ru' ? 'Период покоя семян' : state.lang === 'pt' ? 'Sem maturação nesta época' : 'No ripe fruit now');
+        ? status.fruitingSpecies.map(sp => sp.names[state.lang] || sp.names.pt).join(', ')
+        : t3('Период покоя семян', 'Sem maturação nesta época', 'No ripe fruit now');
 
     renderPhenologyCalendar(loc, null);
 
@@ -1781,33 +2373,43 @@
       const trailName = loc.trails[state.lang] || loc.trails.pt;
       // Places without an officially marked trail say so instead of showing an empty card
       trailsContainer.innerHTML = !trailName
-        ? `<p class="trail-meta">${state.lang === 'ru' ? 'Официальная маркированная тропа не найдена в источниках.' : state.lang === 'pt' ? 'Sem percurso pedestre homologado identificado nas fontes.' : 'No officially marked trail found in the sources.'}</p>`
+        ? `<p class="trail-meta">${t3(
+            'Официальная маркированная тропа не найдена в источниках.',
+            'Sem percurso pedestre homologado identificado nas fontes.',
+            'No officially marked trail found in the sources.'
+          )}</p>`
         : `
         <div class="trail-item">
           <div class="trail-info">
-            <span class="trail-title">🥾 ${trailName}</span>
-            <span class="trail-meta">${UI_STRINGS[state.lang].routePR} • ${loc.elevationM}m • ${loc.region}</span>
+            <span class="trail-title">🥾 ${escapeHtml(trailName)}</span>
+            <span class="trail-meta">${s.routePR} • ${loc.elevationM}m • ${escapeHtml(loc.region)}</span>
           </div>
           ${loc.autumnWalkRating ? `<span class="trail-badge-autumn">⭐ ${loc.autumnWalkRating}/5</span>` : ''}
         </div>
       `;
     }
 
-    loadLocalInatPhotos(loc.lat, loc.lng, loc.speciesIds);
+    renderLocationSourcesSection(loc);
+
+    if (!opts || !opts.skipInat) {
+      loadLocalInatPhotos(loc.lat, loc.lng, loc.speciesIds);
+    }
 
     modal.classList.remove('hidden');
   }
 
-  function openSpeciesModal(spId) {
+  function openSpeciesModal(spId, opts) {
     const sp = DATA.getSpeciesById(spId);
     if (!sp) return;
 
     state.selectedSpecies = sp;
+    state.selectedLocation = null;
     const decadeNum = state.decade === 'early' ? 1 : state.decade === 'mid' ? 2 : 3;
     const periodKey = `${state.month}.${decadeNum}`;
 
     const modal = document.getElementById('modal-detail');
     if (!modal) return;
+    const s = UI_STRINGS[state.lang];
 
     const commonName = sp.names[state.lang] || sp.names.pt;
     document.getElementById('detail-title').textContent = `${sp.icon || '🌳'} ${commonName}`;
@@ -1825,35 +2427,56 @@
 
     document.getElementById('detail-category').textContent = sp.scientificName;
     document.getElementById('detail-foliage-status').textContent =
-      `${folStatus.status !== 'evergreen' ? '🍂 ' : '🌿 '}${folStatus.label[state.lang]}`;
+      `${foliageIcon(folStatus.status)}${folStatus.label[state.lang]}`;
+
+    const nowHeading = document.getElementById('txt-detail-now-heading');
+    if (nowHeading) nowHeading.textContent = formatDetailPeriodHeading();
+
+    const trailsHeading = document.getElementById('txt-detail-trails-heading');
+    if (trailsHeading) trailsHeading.textContent = s.detailSpeciesLocationsHeading;
+
+    const locateBtnTxt = document.getElementById('txt-btn-locate-map');
+    if (locateBtnTxt) locateBtnTxt.textContent = s.btnFilterSpeciesMap;
+
+    const gmapsBtn = document.getElementById('btn-detail-gmaps');
+    if (gmapsBtn) gmapsBtn.classList.add('hidden');
+
+    renderLocationSourcesSection(null);
 
     document.getElementById('detail-box-foliage').textContent = folStatus.label[state.lang];
     document.getElementById('detail-box-flowering').textContent =
       sp.phenology.floweringMonths.indexOf(state.month) !== -1
-        ? (state.lang === 'ru' ? 'В полном цвету' : state.lang === 'pt' ? 'Floração ativa' : 'In bloom')
-        : (state.lang === 'ru' ? 'Цветение не наблюдается' : state.lang === 'pt' ? 'Sem floração' : 'Not flowering');
+        ? t3('В полном цвету', 'Floração ativa', 'In bloom')
+        : t3('Цветение не наблюдается', 'Sem floração', 'Not flowering');
     document.getElementById('detail-box-fruiting').textContent =
       sp.phenology.fruitingMonths.indexOf(state.month) !== -1
-        ? (state.lang === 'ru' ? 'Созревание плодов / семян' : state.lang === 'pt' ? 'Maturação de fruto' : 'Fruit / seed ripening')
-        : (state.lang === 'ru' ? 'Вне периода сбора' : state.lang === 'pt' ? 'Fora da época' : 'Out of season');
+        ? t3('Созревание плодов / семян', 'Maturação de fruto', 'Fruit / seed ripening')
+        : t3('Вне периода сбора', 'Fora da época', 'Out of season');
 
     renderPhenologyCalendar(null, sp);
 
     const trailsContainer = document.getElementById('detail-trails-list');
     if (trailsContainer) {
       const bestLocations = DATA.locations.filter(l => (l.speciesIds || []).indexOf(sp.id) !== -1);
+      const viewTxt = t3('Открыть', 'Ver', 'View');
+      const wideTxt = t3('Широко распространён по всей Португалии.', 'Distribuição ampla em Portugal.', 'Widely distributed across Portugal.');
       trailsContainer.innerHTML = bestLocations.map(l => `
-        <div class="trail-item" style="cursor: pointer;" onclick="window.florestasApp.openLocationModal('${l.id}')">
+        <button type="button" class="trail-item trail-item-btn" data-open-loc="${escapeHtml(l.id)}">
           <div class="trail-info">
-            <span class="trail-title">🌲 ${l.names[state.lang] || l.names.pt}</span>
-            <span class="trail-meta">${l.region} • ${l.elevationM}m</span>
+            <span class="trail-title">🌲 ${escapeHtml(l.names[state.lang] || l.names.pt)}</span>
+            <span class="trail-meta">${escapeHtml(l.region)} • ${l.elevationM}m</span>
           </div>
-          <span class="btn-sm btn-outline-forest">Ver</span>
-        </div>
-      `).join('') || '<p style="color: #9eb5aa; font-size: 0.78rem;">Distribuição ampla em Portugal.</p>';
+          <span class="btn-sm btn-outline-forest">${viewTxt}</span>
+        </button>
+      `).join('') || `<p class="trail-meta">${wideTxt}</p>`;
+      trailsContainer.querySelectorAll('[data-open-loc]').forEach(btn => {
+        btn.addEventListener('click', () => openLocationModal(btn.getAttribute('data-open-loc')));
+      });
     }
 
-    loadSpeciesInatPhotos(sp.inatTaxonId);
+    if (!opts || !opts.skipInat) {
+      loadSpeciesInatPhotos(sp.inatTaxonId);
+    }
 
     modal.classList.remove('hidden');
   }
@@ -1862,8 +2485,12 @@
     const container = document.getElementById('detail-phenology-calendar');
     if (!container) return;
 
-    const monthsShort = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const monthsShort = MONTHS_SHORT[state.lang] || MONTHS_SHORT.pt;
     const currentMonth = state.month;
+    const ttlFol = t3('Листва', 'Folhagem', 'Foliage');
+    const ttlFl = t3('Цветение', 'Floração', 'Flowering');
+    const ttlFr = t3('Плодоношение', 'Frutificação', 'Fruiting');
+    const clickHint = t3('Нажмите, чтобы перейти к этому месяцу', 'Clique para mudar para este mês', 'Click to jump to this month');
 
     let calendarHtml = '<div class="pheno-grid">';
 
@@ -1878,23 +2505,28 @@
         if (sp.leafType === 'deciduous') {
           const st = DATA.getNationalAutumnStatus(sp, `${m}.2`);
           if (st.status === 'yellowing' || st.status === 'peak_yellow') folSymbol = '🍂';
+          else if (st.status === 'falling') folSymbol = '🍁';
           else if (st.status === 'fallen') folSymbol = '🪵';
         }
       } else if (loc) {
         const st = computeLocationStatus(loc, m, 'mid');
         isFl = st.isFlowering;
         isFr = st.isFruiting;
-        if (st.foliage && (st.foliage.status === 'yellowing' || st.foliage.status === 'peak_yellow')) folSymbol = '🍂';
-        else if (st.foliage && st.foliage.status === 'fallen') folSymbol = '🪵';
+        if (st.foliage) {
+          if (st.foliage.status === 'unknown') folSymbol = '❔';
+          else if (st.foliage.status === 'yellowing' || st.foliage.status === 'peak_yellow') folSymbol = '🍂';
+          else if (st.foliage.status === 'falling') folSymbol = '🍁';
+          else if (st.foliage.status === 'fallen') folSymbol = '🪵';
+        }
       }
 
       calendarHtml += `
-        <div class="pheno-month-col ${m === currentMonth ? 'current-month' : ''}">
+        <button type="button" class="pheno-month-col ${m === currentMonth ? 'current-month' : ''}" data-month="${m}" title="${escapeHtml(clickHint)}">
           <span class="pheno-month-header">${monthsShort[m - 1]}</span>
-          <div class="pheno-cell" title="Folhagem">${folSymbol}</div>
-          <div class="pheno-cell" title="Floração">${isFl ? '🌸' : '—'}</div>
-          <div class="pheno-cell" title="Frutificação">${isFr ? '🌰' : '—'}</div>
-        </div>
+          <span class="pheno-cell" title="${ttlFol}">${folSymbol}</span>
+          <span class="pheno-cell" title="${ttlFl}">${isFl ? '🌸' : '—'}</span>
+          <span class="pheno-cell" title="${ttlFr}">${isFr ? '🌰' : '—'}</span>
+        </button>
       `;
     }
 
@@ -1906,36 +2538,54 @@
     const container = document.getElementById('detail-inat-photos');
     if (!container) return;
 
+    if (inatModalAbort) { inatModalAbort.abort(); inatModalAbort = null; }
+    const reqId = ++inatModalReqId;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    inatModalAbort = ctrl;
+
     container.innerHTML = `
       <div class="inat-loading-placeholder">
         <span class="spinner-sm"></span>
-        <span>${UI_STRINGS[state.lang].inatLoading}</span>
+        <span>${escapeHtml(UI_STRINGS[state.lang].inatLoading)}</span>
       </div>
     `;
 
     const url = `https://api.inaturalist.org/v1/observations?lat=${lat}&lng=${lng}&radius=25&quality_grade=research&photos=true&per_page=6&order_by=observed_on`;
 
-    fetch(url)
+    fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
       .then(data => {
+        if (reqId !== inatModalReqId) return;
         if (!data || !data.results || data.results.length === 0) {
-          container.innerHTML = '<p style="color: #9eb5aa; font-size: 0.78rem;">Sem fotografias recentes nas imediações.</p>';
+          container.innerHTML = `<p class="trail-meta">${t3(
+            'Нет свежих фотонаблюдений поблизости.',
+            'Sem fotografias recentes nas imediações.',
+            'No recent photo observations nearby.'
+          )}</p>`;
           return;
         }
 
         container.innerHTML = data.results.map(obs => {
-          const photo = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+          const rawPhoto = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+          const photo = safeHttpUrl(rawPhoto);
+          const uri = safeHttpUrl(obs.uri) || 'https://www.inaturalist.org/';
           const name = obs.taxon ? (obs.taxon.preferred_common_name || obs.taxon.name) : 'Planta';
           return `
-            <a href="${obs.uri}" target="_blank" rel="noopener" class="inat-photo-card" title="${name}">
-              <img src="${photo}" alt="${name}">
-              <div class="inat-photo-caption">${name}</div>
+            <a href="${escapeHtml(uri)}" target="_blank" rel="noopener" class="inat-photo-card" title="${escapeHtml(name)}">
+              ${photo ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name)}">` : ''}
+              <div class="inat-photo-caption">${escapeHtml(name)}</div>
             </a>
           `;
         }).join('');
       })
-      .catch(() => {
-        container.innerHTML = '<p style="color: #9eb5aa; font-size: 0.78rem;">iNaturalist offline ou sem ligação.</p>';
+      .catch(err => {
+        if (err && err.name === 'AbortError') return;
+        if (reqId !== inatModalReqId) return;
+        container.innerHTML = `<p class="trail-meta">${t3(
+          'iNaturalist недоступен или нет соединения.',
+          'iNaturalist offline ou sem ligação.',
+          'iNaturalist offline or unreachable.'
+        )}</p>`;
       });
   }
 
@@ -1943,36 +2593,54 @@
     const container = document.getElementById('detail-inat-photos');
     if (!container || !taxonId) return;
 
+    if (inatModalAbort) { inatModalAbort.abort(); inatModalAbort = null; }
+    const reqId = ++inatModalReqId;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    inatModalAbort = ctrl;
+
     container.innerHTML = `
       <div class="inat-loading-placeholder">
         <span class="spinner-sm"></span>
-        <span>${UI_STRINGS[state.lang].inatLoading}</span>
+        <span>${escapeHtml(UI_STRINGS[state.lang].inatLoading)}</span>
       </div>
     `;
 
-    const url = `https://api.inaturalist.org/v1/observations?place_id=7122&taxon_id=${taxonId}&quality_grade=research&photos=true&per_page=6&order_by=observed_on`;
+    const url = `https://api.inaturalist.org/v1/observations?place_id=7122&taxon_id=${encodeURIComponent(taxonId)}&quality_grade=research&photos=true&per_page=6&order_by=observed_on`;
 
-    fetch(url)
+    fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
       .then(data => {
+        if (reqId !== inatModalReqId) return;
         if (!data || !data.results || data.results.length === 0) {
-          container.innerHTML = '<p style="color: #9eb5aa; font-size: 0.78rem;">Sem observações fotográficas.</p>';
+          container.innerHTML = `<p class="trail-meta">${t3(
+            'Нет фотонаблюдений для этого вида.',
+            'Sem observações fotográficas.',
+            'No photo observations available.'
+          )}</p>`;
           return;
         }
 
         container.innerHTML = data.results.map(obs => {
-          const photo = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+          const rawPhoto = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+          const photo = safeHttpUrl(rawPhoto);
+          const uri = safeHttpUrl(obs.uri) || 'https://www.inaturalist.org/';
           const place = obs.place_guess || 'Portugal';
           return `
-            <a href="${obs.uri}" target="_blank" rel="noopener" class="inat-photo-card" title="${place}">
-              <img src="${photo}" alt="iNaturalist">
-              <div class="inat-photo-caption">📍 ${place}</div>
+            <a href="${escapeHtml(uri)}" target="_blank" rel="noopener" class="inat-photo-card" title="${escapeHtml(place)}">
+              ${photo ? `<img src="${escapeHtml(photo)}" alt="iNaturalist">` : ''}
+              <div class="inat-photo-caption">📍 ${escapeHtml(place)}</div>
             </a>
           `;
         }).join('');
       })
-      .catch(() => {
-        container.innerHTML = '<p style="color: #9eb5aa; font-size: 0.78rem;">iNaturalist offline.</p>';
+      .catch(err => {
+        if (err && err.name === 'AbortError') return;
+        if (reqId !== inatModalReqId) return;
+        container.innerHTML = `<p class="trail-meta">${t3(
+          'iNaturalist недоступен.',
+          'iNaturalist offline.',
+          'iNaturalist offline.'
+        )}</p>`;
       });
   }
 
@@ -2252,6 +2920,28 @@
     badgeEl.textContent = badge;
     descEl.textContent = desc;
 
+    const actionBtn = document.getElementById('btn-explainer-action');
+    if (actionBtn) {
+      const codesNow = state.specificSpecies === 'all' ? getActiveCodeSet() : null;
+      const showAutumnShortcut =
+        state.specificSpecies === 'all' &&
+        state.phenoStates.has('foliage_yellowing') &&
+        Array.isArray(codesNow) &&
+        codesNow.length === 0;
+      if (showAutumnShortcut) {
+        actionBtn.setAttribute('data-month', '10');
+        actionBtn.setAttribute('data-decade', 'late');
+        actionBtn.textContent = t3(
+          '🍂 Перейти к концу октября (пик осени)',
+          '🍂 Saltar para finais de outubro (pico)',
+          '🍂 Jump to late October (autumn peak)'
+        );
+        actionBtn.classList.remove('hidden');
+      } else {
+        actionBtn.classList.add('hidden');
+      }
+    }
+
     if (resetBtn) {
       if (hasFilter) {
         resetBtn.classList.remove('hidden');
@@ -2259,42 +2949,114 @@
         resetBtn.classList.add('hidden');
       }
     }
+
+    banner.classList.toggle('auto-expanded', banner.classList.contains('warning-mode'));
   }
 
   // =========================================================================
   // Trilingual Updates Across Static & Dynamic UI Elements
   // =========================================================================
+  function updateSeasonTag() {
+    const tag = document.getElementById('tag-pheno-mode');
+    if (tag) tag.textContent = formatSeasonTag(state.month, state.lang);
+  }
+
+  function syncTimeControls() {
+    const selMonth = document.getElementById('select-month');
+    const selDecade = document.getElementById('select-decade');
+    if (selMonth) selMonth.value = String(state.month);
+    if (selDecade) selDecade.value = state.decade;
+
+    const s = UI_STRINGS[state.lang] || UI_STRINGS.ru;
+    const decLabels = { early: s.decadeEarlyShort, mid: s.decadeMidShort, late: s.decadeLateShort };
+    const decTitles = { early: s.decadeEarly, mid: s.decadeMid, late: s.decadeLate };
+    document.querySelectorAll('.decade-seg-btn').forEach(btn => {
+      const dec = btn.getAttribute('data-decade');
+      const on = dec === state.decade;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (decLabels[dec]) btn.textContent = decLabels[dec];
+      if (decTitles[dec]) btn.title = decTitles[dec];
+    });
+  }
+
+  function updateInatStatusLabel() {
+    const el = document.getElementById('txt-inat-status');
+    const btn = document.getElementById('inat-status');
+    if (btn) btn.classList.toggle('active', state.inatLiveEnabled);
+    if (!el) return;
+    if (!state.inatLiveEnabled) {
+      el.textContent = t3('iNat: выкл.', 'iNat: off', 'iNat: off');
+      if (btn) btn.title = t3('iNaturalist выключен (нажмите, чтобы включить)', 'iNaturalist desativado (clique para ativar)', 'iNaturalist off (click to enable)');
+    } else if (inatLastCount === 'error') {
+      el.textContent = t3('iNat: офлайн', 'iNat: offline', 'iNat: offline');
+      if (btn) btn.title = t3('iNaturalist недоступен', 'iNaturalist indisponível', 'iNaturalist unreachable');
+    } else if (typeof inatLastCount === 'number') {
+      el.textContent = `iNat: ${inatLastCount}`;
+      if (btn) btn.title = t3(`iNaturalist: ${inatLastCount} фото (нажмите, чтобы скрыть)`, `iNaturalist: ${inatLastCount} obs. (clique para ocultar)`, `iNaturalist: ${inatLastCount} obs. (click to hide)`);
+    } else {
+      el.textContent = 'iNat';
+      if (btn) btn.title = t3('iNaturalist: активно (нажмите, чтобы скрыть)', 'iNaturalist: ativo (clique para ocultar)', 'iNaturalist: active (click to hide)');
+    }
+  }
+
+  function jumpToPeriod(month, decade) {
+    state.month = month;
+    state.decade = decade;
+    syncTimeControls();
+    updateSeasonTag();
+    updateWmsLayer();
+    updateSeasonBanner();
+    renderActivePhenomenonCard();
+    renderLocationMarkers();
+    renderSpeciesList(getFilteredSpecies());
+  }
+
   function updateLanguage(newLang) {
     if (!UI_STRINGS[newLang]) return;
 
     state.lang = newLang;
     const s = UI_STRINGS[newLang];
 
+    document.documentElement.lang = newLang === 'pt' ? 'pt-PT' : newLang;
+    if (s.pageTitle) document.title = s.pageTitle;
+
     document.querySelectorAll('.lang-btn').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-lang') === newLang);
     });
 
-    const titleEl = document.getElementById('app-title');
-    const subEl = document.getElementById('app-subtitle');
-    const dataBadgeEl = document.getElementById('txt-data-sources');
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el && text !== undefined) el.textContent = text;
+    };
+    const setAttr = (id, attr, val) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined) el.setAttribute(attr, val);
+    };
 
-    if (titleEl) titleEl.textContent = s.appTitle;
-    if (subEl) subEl.textContent = s.appSubtitle;
-    if (dataBadgeEl) dataBadgeEl.textContent = s.dataSourcesBadge;
+    setText('app-title', s.appTitle);
+    setText('app-subtitle', s.appSubtitle);
+    setText('txt-data-sources', s.dataSourcesBadge);
 
-    const dateLabel = document.getElementById('txt-date-label');
+    const toggleSidebarBtn = document.getElementById('btn-toggle-sidebar');
+    if (toggleSidebarBtn) {
+      const sbLbl = state.sidebarCollapsed ? s.toggleSidebarShow : s.toggleSidebarHide;
+      toggleSidebarBtn.title = sbLbl;
+      toggleSidebarBtn.setAttribute('aria-label', sbLbl);
+    }
+
     const todayBtnText = document.getElementById('txt-btn-today');
-    const lblMonth = document.getElementById('label-month');
-    const lblDecade = document.getElementById('label-decade');
-
-    if (dateLabel) dateLabel.textContent = s.dateSelectorLabel;
-    if (todayBtnText) todayBtnText.textContent = s.btnResetToday;
-    if (lblMonth) lblMonth.textContent = s.labelMonth;
-    if (lblDecade) lblDecade.textContent = s.labelDecade;
+    const todayBtn = document.getElementById('btn-reset-today');
+    const todayLabel = formatTodayButton(newLang);
+    if (todayBtnText) todayBtnText.textContent = todayLabel;
+    if (todayBtn) todayBtn.title = todayLabel;
+    setText('label-month', s.labelMonth);
+    setText('label-decade', s.labelDecade);
+    updateSeasonTag();
 
     const selectMonth = document.getElementById('select-month');
     if (selectMonth) {
-      const currentMonthVal = selectMonth.value;
+      const currentMonthVal = state.month;
       selectMonth.innerHTML = MONTH_NAMES[newLang].map((mName, i) => `
         <option value="${i + 1}" ${Number(currentMonthVal) === i + 1 ? 'selected' : ''}>${mName}</option>
       `).join('');
@@ -2302,155 +3064,165 @@
 
     const selectDecade = document.getElementById('select-decade');
     if (selectDecade) {
-      const currentDecadeVal = selectDecade.value;
+      const currentDecadeVal = state.decade;
       selectDecade.innerHTML = `
         <option value="early" ${currentDecadeVal === 'early' ? 'selected' : ''}>${s.decadeEarly}</option>
         <option value="mid" ${currentDecadeVal === 'mid' ? 'selected' : ''}>${s.decadeMid}</option>
         <option value="late" ${currentDecadeVal === 'late' ? 'selected' : ''}>${s.decadeLate}</option>
       `;
     }
+    syncTimeControls();
 
-    const txtModeAll = document.getElementById('txt-mode-all');
-    const txtModeAutumn = document.getElementById('txt-mode-autumn');
-    const txtModeBlooming = document.getElementById('txt-mode-blooming');
-
-    if (txtModeAll) txtModeAll.textContent = s.modeAll;
-    if (txtModeAutumn) txtModeAutumn.textContent = s.modeAutumn;
-    if (txtModeBlooming) txtModeBlooming.textContent = s.modeBlooming;
+    setText('txt-mode-all', s.modeAll);
+    setText('txt-mode-autumn', s.modeAutumn);
+    setText('txt-mode-blooming', s.modeBlooming);
     updatePresetHints();
 
-    const titleForestType = document.getElementById('txt-title-forest-type');
-    if (titleForestType) titleForestType.textContent = s.titleForestType;
+    setText('txt-title-forest-type', s.titleForestType);
+    setText('txt-forest-all', s.forestAll);
+    setText('txt-forest-eucalyptus', s.forestEucalyptus);
+    setText('txt-forest-pine', s.forestPine);
+    setText('txt-forest-deciduous', s.forestDeciduous);
+    setText('txt-forest-montado', s.forestMontado);
+    setText('txt-forest-orchard', s.forestOrchard);
 
-    const forestBtnMap = {
-      'txt-forest-all': s.forestAll,
-      'txt-forest-eucalyptus': s.forestEucalyptus,
-      'txt-forest-pine': s.forestPine,
-      'txt-forest-deciduous': s.forestDeciduous,
-      'txt-forest-montado': s.forestMontado,
-      'txt-forest-orchard': s.forestOrchard
-    };
-    Object.keys(forestBtnMap).forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = forestBtnMap[id];
-    });
+    setText('txt-title-pheno-filter', s.titlePhenoFilter);
+    setText('txt-pheno-all', s.phenoAll);
+    setText('txt-pheno-flowering', s.phenoFlowering);
+    setText('txt-pheno-fruiting', s.phenoFruiting);
+    setText('txt-pheno-yellowing', s.phenoYellowing);
+    setText('txt-pheno-fallen', s.phenoFallen);
+    setText('txt-pheno-green', s.phenoGreen);
+    setText('btn-sidebar-reset-filters', s.btnResetShort);
+    setText('btn-jump-places', s.jumpPlaces);
 
-    const titlePheno = document.getElementById('txt-title-pheno-filter');
-    if (titlePheno) titlePheno.textContent = s.titlePhenoFilter;
+    // Species & WMS panel
+    setText('txt-title-species-filter', s.titleSpeciesFilter);
+    setText('txt-title-map-layers', s.titleMapLayers);
+    setText('label-specific-species', s.labelSpecificSpecies);
+    setText('txt-title-active-pheno', s.titleActivePheno);
+    setText('label-toggle-cos', s.labelToggleCos);
+    setText('desc-wms-cos', s.descWmsCos);
+    setText('label-wms-opacity', s.labelWmsOpacity);
+    setText('label-toggle-cpv', s.labelToggleCpv);
+    setText('desc-wms-cpv', s.descWmsCpv);
+    setText('label-toggle-inat', s.labelToggleInat);
+    setText('desc-inat-live', s.descInatLive);
 
-    const phenoBtnMap = {
-      'txt-pheno-all': s.phenoAll,
-      'txt-pheno-flowering': s.phenoFlowering,
-      'txt-pheno-fruiting': s.phenoFruiting,
-      'txt-pheno-yellowing': s.phenoYellowing,
-      'txt-pheno-fallen': s.phenoFallen,
-      'txt-pheno-green': s.phenoGreen
-    };
-    Object.keys(phenoBtnMap).forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = phenoBtnMap[id];
-    });
-
-    // Species panel
-    const titleSp = document.getElementById('txt-title-species-filter');
-    const lblSp = document.getElementById('label-specific-species');
-    const titleActive = document.getElementById('txt-title-active-pheno');
-
-    if (titleSp) titleSp.textContent = s.titleSpeciesFilter;
-    if (lblSp) lblSp.textContent = s.labelSpecificSpecies;
-    if (titleActive) titleActive.textContent = s.titleActivePheno;
-
-    const lblToggleCos = document.getElementById('label-toggle-cos');
-    const descWmsCos = document.getElementById('desc-wms-cos');
-    const lblToggleInat = document.getElementById('label-toggle-inat');
-    const descInatLive = document.getElementById('desc-inat-live');
-
-    if (lblToggleCos) lblToggleCos.textContent = s.labelToggleCos;
-    if (descWmsCos) descWmsCos.textContent = s.descWmsCos;
-    if (lblToggleInat) lblToggleInat.textContent = s.labelToggleInat;
-    if (descInatLive) descInatLive.textContent = s.descInatLive;
-
-    // Search placeholder & tabs
+    // Search placeholder & unified sidebar tabs
     const searchInput = document.getElementById('input-search');
     if (searchInput) searchInput.placeholder = s.searchPlaceholder;
-
-    const txtTabLoc = document.getElementById('txt-tab-locations');
-    const txtTabSp = document.getElementById('txt-tab-species');
-    const txtTabStats = document.getElementById('txt-tab-stats');
-
-    if (txtTabLoc) txtTabLoc.textContent = s.tabLocations;
-    if (txtTabSp) txtTabSp.textContent = s.tabSpecies;
-    if (txtTabStats) txtTabStats.textContent = s.tabStats;
+    setText('txt-tab-filters', s.tabFilters);
+    setText('txt-tab-locations', s.tabLocations);
+    setText('txt-tab-species', s.tabSpecies);
+    setText('txt-tab-stats', s.tabStats);
 
     // Map controls & hint
-    const hintText = document.getElementById('txt-map-hint');
-    if (hintText) hintText.textContent = s.mapHint;
-
-    const btnMarkersText = document.getElementById('txt-btn-markers');
-    if (btnMarkersText) btnMarkersText.textContent = state.markersVisible ? s.btnMarkersOn : s.btnMarkersOff;
+    setText('txt-map-hint', s.mapHint);
+    const btnBasemap = document.getElementById('btn-cycle-basemap');
+    if (btnBasemap) btnBasemap.title = s.basemapTitle;
+    setText('txt-btn-basemap', getBaseMapName(state.baseMapIndex, newLang));
+    setText('txt-btn-markers', state.markersVisible ? s.btnMarkersOn : s.btnMarkersOff);
+    updateInatStatusLabel();
 
     // Legend
-    const legTitle = document.getElementById('txt-legend-title');
-    const legMarkers = document.getElementById('txt-legend-markers');
-    const legPheno = document.getElementById('txt-legend-pheno');
-    const legCos = document.getElementById('txt-legend-cos');
-
-    if (legTitle) legTitle.textContent = s.legendTitle;
-    if (legMarkers) legMarkers.textContent = s.legendMarkers;
-    if (legPheno) legPheno.textContent = s.legendPheno;
-    if (legCos) legCos.textContent = s.legendCos;
-
-    const legMap = {
-      'leg-euc': s.legEuc,
-      'leg-pine': s.legPine,
-      'leg-deciduous': s.legDeciduous,
-      'leg-montado': s.legMontado,
-      'leg-orchard': s.legOrchard,
-      'leg-fol-yellow': s.legFolYellow,
-      'leg-fol-fallen': s.legFolFallen,
-      'leg-flowering': s.legFlowering,
-      'leg-fruiting': s.legFruiting
-    };
-    Object.keys(legMap).forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = legMap[id];
-    });
+    setText('txt-legend-title', s.legendTitle);
+    setText('txt-legend-markers', s.legendMarkers);
+    setText('txt-legend-pheno', s.legendPheno);
+    setText('txt-legend-cos', s.legendCos);
+    setText('leg-euc', s.legEuc);
+    setText('leg-pine', s.legPine);
+    setText('leg-deciduous', s.legDeciduous);
+    setText('leg-montado', s.legMontado);
+    setText('leg-orchard', s.legOrchard);
+    setText('leg-fol-yellow', s.legFolYellow);
+    setText('leg-fol-fallen', s.legFolFallen);
+    setText('leg-flowering', s.legFlowering);
+    setText('leg-fruiting', s.legFruiting);
+    setText('leg-cos-broadleaf', s.legCosBroadleaf);
+    setText('leg-cos-conifer', s.legCosConifer);
+    setText('leg-cos-montado', s.legCosMontado);
+    setText('leg-cos-orchard', s.legCosOrchard);
 
     // Inspector
-    const inspTitle = document.getElementById('txt-inspector-title');
-    const lblPropName = document.getElementById('lbl-prop-name');
-    const lblPropCode = document.getElementById('lbl-prop-code');
-    const lblPropArea = document.getElementById('lbl-prop-area');
-    const lblPropCoords = document.getElementById('lbl-prop-coords');
-    const lblPropReg = document.getElementById('lbl-prop-concelho');
-    const btnZoomP = document.getElementById('txt-btn-zoom-parcel');
+    setText('txt-inspector-title', s.inspectorTitle);
+    setText('lbl-prop-name', s.lblPropName);
+    setText('lbl-prop-code', s.lblPropCode);
+    setText('lbl-prop-area', s.lblPropArea);
+    setText('lbl-prop-coords', s.lblPropCoords);
+    setText('lbl-prop-concelho', s.lblPropRegion);
+    setText('txt-btn-zoom-parcel', s.btnZoomParcel);
+    setText('txt-btn-gmaps-parcel', googleMapsLabel());
 
-    if (inspTitle) inspTitle.textContent = s.inspectorTitle;
-    if (lblPropName) lblPropName.textContent = s.lblPropName;
-    if (lblPropCode) lblPropCode.textContent = s.lblPropCode;
-    if (lblPropArea) lblPropArea.textContent = s.lblPropArea;
-    if (lblPropCoords) lblPropCoords.textContent = s.lblPropCoords;
-    if (lblPropReg) lblPropReg.textContent = s.lblPropRegion;
-    if (btnZoomP) btnZoomP.textContent = s.btnZoomParcel;
+    // Sources Modal
+    setText('txt-sources-kicker', s.sourcesKicker);
+    setText('modal-sources-title', s.sourcesTitle);
+    setText('txt-btn-understand', s.btnUnderstand);
+    setText('src-title-cos', s.srcTitleCos);
+    setText('src-title-cpv', s.srcTitleCpv);
+    setText('src-title-ifn6', s.srcTitleIfn6);
+    setText('src-title-inat', s.srcTitleInat);
+    setText('src-title-pheno', s.srcTitlePheno);
+    setText('src-title-lneg', s.srcTitleLneg);
+    setText('src-title-osm', s.srcTitleOsm);
+    setText('lbl-src-endpoint', s.srcEndpoint);
+    setText('lbl-src-layer', s.srcLayer);
+    setText('lbl-src-proj', s.srcProjection);
+    setText('lbl-src-layer-cpv', s.srcLayer);
+    setText('tag-src-pheno', s.srcPhenoTag);
+    setText('yr-src-pheno', s.srcPhenoYear);
+    setText('yr-src-osm', s.srcSnapshot);
 
-    // Modals
-    const srcKicker = document.getElementById('txt-sources-kicker');
-    const srcTitle = document.getElementById('modal-sources-title');
-    const btnUnder = document.getElementById('txt-btn-understand');
+    if (DATA.sources[0]) setText('desc-dgt-cos', DATA.sources[0].description[newLang]);
+    setText('desc-dgt-cpv', s.descDgtCpv);
+    if (DATA.sources[2]) setText('desc-icnf-ifn6', DATA.sources[2].description[newLang]);
+    if (DATA.sources[4]) setText('desc-inat-api', DATA.sources[4].description[newLang]);
+    setText('desc-pheno-model', DATA.metadata.phenologyNote[newLang]);
+    setText('desc-lneg', s.descLneg);
+    setText('desc-osm', s.descOsm);
 
-    if (srcKicker) srcKicker.textContent = s.sourcesKicker;
-    if (srcTitle) srcTitle.textContent = s.sourcesTitle;
-    if (btnUnder) btnUnder.textContent = s.btnUnderstand;
+    // Detail Modal static labels
+    setText('lbl-box-foliage', s.lblBoxFoliage);
+    setText('lbl-box-flowering', s.lblBoxFlowering);
+    setText('lbl-box-fruiting', s.lblBoxFruiting);
+    setText('txt-detail-pheno-chart', s.detailPhenoChart);
+    setText('txt-chart-legend', s.chartLegend);
+    setText('txt-detail-inat-photos', s.detailInatPhotos);
+    setText('txt-btn-refresh-inat', s.btnRefreshInat);
+    setText('txt-detail-sources-summary', s.detailSourcesSummary);
+    setText('txt-btn-close', s.btnClose);
+    setText('txt-btn-detail-gmaps', googleMapsLabel());
+    setText('txt-btn-locate-map', state.selectedSpecies ? s.btnFilterSpeciesMap : s.btnLocateMap);
 
-    const descCos = document.getElementById('desc-dgt-cos');
-    const descIfn = document.getElementById('desc-icnf-ifn6');
-    const descInat = document.getElementById('desc-inat-api');
-    const descPheno = document.getElementById('desc-pheno-model');
-
-    if (descCos && DATA.sources[0]) descCos.textContent = DATA.sources[0].description[newLang] || descCos.textContent;
-    if (descIfn && DATA.sources[2]) descIfn.textContent = DATA.sources[2].description[newLang] || descIfn.textContent;
-    if (descInat && DATA.sources[4]) descInat.textContent = DATA.sources[4].description[newLang] || descInat.textContent;
-    if (descPheno) descPheno.textContent = DATA.metadata.phenologyNote[newLang] || descPheno.textContent;
+    // Localized aria-labels & tooltips
+    setAttr('map-mode-switch', 'aria-label', s.ariaMapMode);
+    setAttr('sidebar-tabs', 'aria-label', s.ariaSidebarTabs);
+    setAttr('mode-section', 'aria-label', s.ariaPresets);
+    setAttr('filter-forest-type', 'aria-label', s.ariaForestType);
+    setAttr('filter-phenology', 'aria-label', s.ariaPheno);
+    setAttr('map-legend', 'aria-label', s.ariaLegend);
+    setAttr('btn-toggle-legend', 'aria-label', s.ariaLegend);
+    setAttr('btn-toggle-legend', 'title', s.ariaLegend);
+    setAttr('btn-open-sources', 'aria-label', s.sourcesTitle);
+    setAttr('btn-open-sources', 'title', s.sourcesTitle);
+    if (typeof MIN_STRINGS !== 'undefined' && MIN_STRINGS[newLang]) {
+      setAttr('minerals-tabs', 'aria-label', MIN_STRINGS[newLang].minerals);
+    }
+    setAttr('parcel-inspector', 'aria-label', s.ariaInspector);
+    setAttr('btn-close-inspector', 'aria-label', s.ariaClose);
+    setAttr('btn-close-sources', 'aria-label', s.ariaClose);
+    setAttr('btn-close-detail', 'aria-label', s.ariaClose);
+    setAttr('btn-clear-search', 'aria-label', s.ariaClearSearch);
+    setAttr('btn-clear-min-search', 'aria-label', s.ariaClearSearch);
+    setAttr('btn-prev-month', 'aria-label', s.ariaPrevMonth);
+    setAttr('btn-prev-month', 'title', s.ariaPrevMonth);
+    setAttr('btn-next-month', 'aria-label', s.ariaNextMonth);
+    setAttr('btn-next-month', 'title', s.ariaNextMonth);
+    setAttr('sheet-handle', 'aria-label', s.ariaSheetHandle);
+    setAttr('btn-dismiss-hint', 'aria-label', s.ariaDismissHint);
+    setAttr('btn-reset-filters', 'aria-label', s.btnResetShort);
+    setAttr('btn-reset-filters', 'title', s.btnResetShort);
+    setAttr('btn-toggle-markers', 'title', state.markersVisible ? s.btnMarkersOn : s.btnMarkersOff);
 
     // Populate species select dropdown
     populateSpecificSpeciesSelect();
@@ -2459,6 +3231,7 @@
     updateSeasonBanner();
     renderActivePhenomenonCard();
     renderQuickSpeciesPills();
+    updateFilterBadges();
 
     // Re-render markers & lists
     renderLocationMarkers();
@@ -2470,6 +3243,13 @@
       renderInspectedParcel(state.inspectedParcel.feature.properties, state.inspectedParcel.latlng);
     }
 
+    // Re-render detail modal if currently open
+    const modalDetail = document.getElementById('modal-detail');
+    if (modalDetail && !modalDetail.classList.contains('hidden')) {
+      if (state.selectedLocation) openLocationModal(state.selectedLocation.id, { skipInat: true });
+      else if (state.selectedSpecies) openSpeciesModal(state.selectedSpecies.id, { skipInat: true });
+    }
+
     // Update active layer explainer
     updateActiveLayerExplainer();
   }
@@ -2478,7 +3258,7 @@
     const sel = document.getElementById('select-specific-species');
     if (!sel) return;
 
-    const currentVal = sel.value || state.specificSpecies;
+    const currentVal = state.specificSpecies || sel.value || 'all';
     let optionsHtml = `<option value="all" ${currentVal === 'all' ? 'selected' : ''}>${UI_STRINGS[state.lang].allSpeciesOption}</option>`;
 
     DATA.species.forEach(sp => {
@@ -2585,6 +3365,11 @@
         "pt": "Caulino",
         "en": "Kaolin"
       },
+      "Caulino, Areias Especiais e Argilas Especiais": {
+        "ru": "Каолин, специальные пески и специальные глины",
+        "pt": "Caulino, Areias Especiais e Argilas Especiais",
+        "en": "Kaolin, special sands and special clays"
+      },
       "Crómio, níquel e vanádio": {
         "ru": "Хром, никель и ванадий",
         "pt": "Crómio, níquel e vanádio",
@@ -2600,6 +3385,16 @@
         "pt": "Zinco e Chumbo",
         "en": "Zinc and lead"
       },
+      "Cobre": {
+        "ru": "Медь",
+        "pt": "Cobre",
+        "en": "Copper"
+      },
+      "Cobre, Chumbo e Zinco": {
+        "ru": "Медь, свинец и цинк",
+        "pt": "Cobre, Chumbo e Zinco",
+        "en": "Copper, lead and zinc"
+      },
       "Ferro": {
         "ru": "Железо",
         "pt": "Ferro",
@@ -2609,6 +3404,11 @@
         "ru": "Кварц, полевой шпат и литий",
         "pt": "Quartzo, feldspato e lítio",
         "en": "Quartz, feldspar and lithium"
+      },
+      "Quartzo, feldspato, lítio e berílio": {
+        "ru": "Кварц, полевой шпат, литий и берилл",
+        "pt": "Quartzo, feldspato, lítio e berílio",
+        "en": "Quartz, feldspar, lithium and beryl"
       },
       "Salgema e Gesso": {
         "ru": "Каменная соль и гипс",
@@ -2725,7 +3525,7 @@
 
   const MIN_STRINGS = {
     ru: {
-      forests: 'Леса', minerals: 'Минералы', areasAll: 'Все', areasNone: 'Скрыть', layers: 'Слои', groups: 'Вещества', classTitle: 'Класс сырья ЕС', genesis: 'Генезис', substance: 'Вещество',
+      forests: 'Леса', minerals: 'Минералы', tabFilters: 'Фильтры', areasAll: 'Все', areasNone: 'Скрыть', layers: 'Слои', groups: 'Вещества', classTitle: 'Класс сырья ЕС', genesis: 'Генезис', substance: 'Вещество',
       sort: 'Сортировка', allSubstances: 'Все вещества', allGroups: 'Все группы', results: 'Результаты',
       search: 'Название, вещество, муниципалитет…', sortName: 'По названию', sortSubstance: 'По веществу',
       sortNorth: 'С севера на юг', sortGroup: 'По группе', sortType: 'По типу объекта',
@@ -2737,11 +3537,11 @@
       resource: 'Ресурс', access: 'Доступ',
       safety: 'Заброшенные шахты и пещеры опасны: обвалы, вертикальные стволы, газы. Не входите без снаряжения и разрешения.',
       explTitle: n => `Минералы, пещеры и шахты: ${n} объектов`,
-      explDesc: (m, c, mi, ab, d1, d2) => `${m} рудопроявлений критического сырья (LNEG CRM2023 / SIORMINP, снимок ${d1}) и ${c} пещер, ${mi} шахт, ${ab} заброшенных выработок из OpenStreetMap (снимок ${d2}). Лесные полигоны DGT скрыты.`,
+      explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} рудопроявлений критического сырья (LNEG CRM2023 / SIORMINP, снимок ${d1}), ${cm} пещер и карстовых шахт LNEG MCE, ${c} пещер OSM, ${mi} шахт и ${ab} заброшенных выработок (снимок OSM ${d2}). Лесные полигоны DGT скрыты.`,
       source: (d1, d2) => `Источники: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © участники OpenStreetMap (ODbL, ${d2}). OSM неполон: отсутствие точки не означает отсутствие объекта.`
     },
     pt: {
-      forests: 'Florestas', minerals: 'Minerais', areasAll: 'Todas', areasNone: 'Ocultar', layers: 'Camadas', groups: 'Substâncias', classTitle: 'Classe UE', genesis: 'Génese', substance: 'Substância',
+      forests: 'Florestas', minerals: 'Minerais', tabFilters: 'Filtros', areasAll: 'Todas', areasNone: 'Ocultar', layers: 'Camadas', groups: 'Substâncias', classTitle: 'Classe UE', genesis: 'Génese', substance: 'Substância',
       sort: 'Ordenar', allSubstances: 'Todas as substâncias', allGroups: 'Todos os grupos', results: 'Resultados',
       search: 'Nome, substância, concelho…', sortName: 'Por nome', sortSubstance: 'Por substância',
       sortNorth: 'De norte a sul', sortGroup: 'Por grupo', sortType: 'Por tipo de local',
@@ -2753,11 +3553,11 @@
       resource: 'Recurso', access: 'Acesso',
       safety: 'Minas abandonadas e grutas são perigosas: derrocadas, poços verticais, gases. Não entre sem equipamento e autorização.',
       explTitle: n => `Minerais, grutas e minas: ${n} locais`,
-      explDesc: (m, c, mi, ab, d1, d2) => `${m} ocorrências minerais de matérias-primas críticas (LNEG CRM2023 / SIORMINP, recolha ${d1}) e ${c} grutas, ${mi} minas e ${ab} minas abandonadas do OpenStreetMap (recolha ${d2}). Polígonos florestais DGT ocultos.`,
+      explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} ocorrências minerais de matérias-primas críticas (LNEG CRM2023 / SIORMINP, recolha ${d1}), ${cm} grutas/algares LNEG MCE, ${c} grutas OSM, ${mi} minas e ${ab} minas abandonadas (recolha OSM ${d2}). Polígonos florestais DGT ocultos.`,
       source: (d1, d2) => `Fontes: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © contribuidores OpenStreetMap (ODbL, ${d2}). O OSM é incompleto: a ausência de um ponto não significa ausência do local.`
     },
     en: {
-      forests: 'Forests', minerals: 'Minerals', areasAll: 'All', areasNone: 'Hide', layers: 'Layers', groups: 'Substances', classTitle: 'EU raw-material class', genesis: 'Genesis', substance: 'Substance',
+      forests: 'Forests', minerals: 'Minerals', tabFilters: 'Filters', areasAll: 'All', areasNone: 'Hide', layers: 'Layers', groups: 'Substances', classTitle: 'EU raw-material class', genesis: 'Genesis', substance: 'Substance',
       sort: 'Sort by', allSubstances: 'All substances', allGroups: 'All groups', results: 'Results',
       search: 'Name, substance, municipality…', sortName: 'Name', sortSubstance: 'Substance',
       sortNorth: 'North to south', sortGroup: 'Group', sortType: 'Site type',
@@ -2769,7 +3569,7 @@
       resource: 'Resource', access: 'Access',
       safety: 'Abandoned mines and caves are dangerous: collapses, vertical shafts, bad air. Do not enter without equipment and permission.',
       explTitle: n => `Minerals, caves & mines: ${n} sites`,
-      explDesc: (m, c, mi, ab, d1, d2) => `${m} mineral occurrences of critical raw materials (LNEG CRM2023 / SIORMINP, snapshot ${d1}) plus ${c} caves, ${mi} mines and ${ab} abandoned mines from OpenStreetMap (snapshot ${d2}). DGT forest polygons hidden.`,
+      explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} mineral occurrences of critical raw materials (LNEG CRM2023 / SIORMINP, snapshot ${d1}), ${cm} LNEG MCE caves/shafts, ${c} OSM caves, ${mi} mines and ${ab} abandoned mines (OSM snapshot ${d2}). DGT forest polygons hidden.`,
       source: (d1, d2) => `Sources: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © OpenStreetMap contributors (ODbL, ${d2}). OSM is incomplete: a missing point does not mean a missing site.`
     }
   };
@@ -3149,24 +3949,56 @@
     return item.kind || 'minerals';
   }
 
+  function hasActiveMineralsFilter() {
+    const f = state.minerals;
+    return (
+      Object.values(f.layers).some(v => !v) ||
+      f.areaGroups !== null ||
+      f.group !== 'all' ||
+      f.substance !== 'all' ||
+      f.query.trim() !== ''
+    );
+  }
+
   function getFilteredGeo() {
     const f = state.minerals;
-    const q = f.query.trim().toLowerCase();
-    const matchesQuery = item => !q || [item.name, item.substances, item.main && tv('substance', item.main), item.municipality, item.district, item.resource, item.resource && tv('resource', item.resource)]
-      .some(v => v && v.toLowerCase().indexOf(q) !== -1);
+    const q = normSearch(f.query.trim());
+    const matchesQuery = item => {
+      if (!q) return true;
+      const fields = [
+        item.name,
+        item.code,
+        item.area,
+        item.substances,
+        item.municipality,
+        item.district,
+        item.resource
+      ];
+      if (item.substances || item.main) {
+        splitSubstances(item).forEach(sub => {
+          const t = MIN_VALUE_I18N.substance[sub];
+          if (t) fields.push(t.ru, t.pt, t.en);
+        });
+      }
+      if (item.resource) {
+        const rt = MIN_VALUE_I18N.resource[item.resource];
+        if (rt) fields.push(rt.ru, rt.pt, rt.en);
+      }
+      return fields.some(v => v && normSearch(v).indexOf(q) !== -1);
+    };
 
     const minerals = !f.layers.minerals ? [] : GEO.minerals.filter(m => {
       if (f.group !== 'all' && m.group !== f.group) return false;
       if (f.substance !== 'all' && splitSubstances(m).indexOf(f.substance) === -1) return false;
       return matchesQuery(m);
     });
-    const subWord = f.substance === 'all' ? null : substanceKeyword(f.substance);
+    const subWord = f.substance === 'all' ? null : normSearch(substanceKeyword(f.substance));
     const sites = ALL_SITES.filter(s => {
       if (!f.layers[s.kind] || !matchesQuery(s)) return false;
       if (!subWord) return true;
-      return !!s.resource && tv('resource', s.resource) !== s.resource
-        ? MIN_VALUE_I18N.resource[s.resource].en.toLowerCase().indexOf(subWord) !== -1
-        : false;
+      if (!s.resource) return false;
+      const resEn = normSearch(MIN_VALUE_I18N.resource[s.resource] ? MIN_VALUE_I18N.resource[s.resource].en : s.resource);
+      return resEn.indexOf(subWord) !== -1;
     });
     return minerals.concat(sites);
   }
@@ -3175,11 +4007,11 @@
     const lang = state.lang;
     if (state.minerals.sort === 'north') return items.slice().sort((a, b) => b.lat - a.lat);
     const key = {
-      name: it => it.name || '￿',
-      substance: it => (it.main ? tv('substance', it.main) : it.resource ? tv('resource', it.resource) : '￿'),
-      group: it => (it.group ? MINERAL_GROUPS[it.group][lang] : '￿'),
+      name: it => it.name || '\uffff',
+      substance: it => (it.main ? tv('substance', it.main) : it.resource ? tv('resource', it.resource) : '\uffff'),
+      group: it => (it.group ? MINERAL_GROUPS[it.group][lang] : '\uffff'),
       type: it => GEO_LAYERS[geoKindOf(it)][lang]
-    }[state.minerals.sort] || (it => it.name);
+    }[state.minerals.sort] || (it => it.name || '\uffff');
     return items.slice().sort((a, b) => key(a).localeCompare(key(b), lang) || (a.name || '').localeCompare(b.name || '', lang));
   }
 
@@ -3199,11 +4031,19 @@
     const typeLabel = item.group ? MINERAL_GROUPS[item.group][state.lang] : kind === 'cave_mce' ? au('mceCaveShort') : GEO_LAYERS[kind][state.lang];
     const typeColor = item.group ? MINERAL_GROUPS[item.group].color : GEO_LAYERS[kind].color;
     const links = [`<a href="${googleMapsUrl(item.lat, item.lng)}" target="_blank" rel="noopener">📍 ${googleMapsLabel()} ↗</a>`];
-    if (item.link && /^https?:\/\//.test(item.link)) {
-      links.push(`<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener">${s.lnegSheet} ↗</a>`);
+    const safeLink = safeHttpUrl(item.link);
+    if (safeLink) {
+      links.push(`<a href="${escapeHtml(safeLink)}" target="_blank" rel="noopener">${s.lnegSheet} ↗</a>`);
     }
     if (item.osm) {
       links.push(`<a href="https://www.openstreetmap.org/${escapeHtml(item.osm)}" target="_blank" rel="noopener">${s.osm} ↗</a>`);
+    }
+    if (item.wikipedia) {
+      const wpMatch = String(item.wikipedia).match(/^([a-z]{2,3}):(.+)$/i);
+      if (wpMatch) {
+        const wpUrl = `https://${wpMatch[1].toLowerCase()}.wikipedia.org/wiki/${encodeURIComponent(wpMatch[2].trim().replace(/ /g, '_'))}`;
+        links.push(`<a href="${escapeHtml(wpUrl)}" target="_blank" rel="noopener">Wikipedia ↗</a>`);
+      }
     }
     if (item.name && kind !== 'cave' && kind !== 'cave_mce') {
       links.push(`<a href="https://www.mindat.org/search.php?search=${encodeURIComponent(item.name)}" target="_blank" rel="noopener">${s.mindat} ↗</a>`);
@@ -3235,41 +4075,55 @@
     return state.minerals.areaGroups === null || state.minerals.areaGroups.has(g);
   }
 
-  function areaPopupHtml(p) {
+  function areaPopupHtml(p, center) {
     const g = AREA_GROUPS[p.group];
     const sub = AREA_I18N.substance[p.substance];
+    const mapsLink = center
+      ? `<div class="geo-pop-links"><a href="${googleMapsUrl(center.lat, center.lng)}" target="_blank" rel="noopener">📍 ${googleMapsLabel()} ↗</a></div>`
+      : '';
     return `
       <div class="geo-popup">
         <div class="geo-pop-type" style="color:${g.color}">🗺️ ${escapeHtml(au('areasShort'))}</div>
         <div class="geo-pop-name">${escapeHtml(p.name || au('unnamedArea'))}</div>
         <div class="geo-pop-row"><span>${escapeHtml(au('substances'))}</span><strong>${escapeHtml(sub ? sub[state.lang] || p.substance : p.substance || g[state.lang])}</strong></div>
         <div class="geo-pop-note">${escapeHtml(au('areasNote'))}</div>
+        ${mapsLink}
       </div>`;
+  }
+
+  function getGeoRenderer() {
+    if (!geoRenderer) {
+      geoRenderer = L.canvas({ padding: 0.3 });
+    }
+    return geoRenderer;
   }
 
   function renderAreasLayer() {
     if (!map) return;
-    if (!map.getPane('mineralAreas')) {
-      // Below the point markers (overlayPane = 400) so dots stay clickable inside areas
-      map.createPane('mineralAreas').style.zIndex = 350;
-    }
     if (areasLayer) map.removeLayer(areasLayer);
     const feats = GEO_AREAS.areas.features.filter(f => areaGroupVisible(f.properties.group));
     areasLayer = L.geoJSON({ type: 'FeatureCollection', features: feats }, {
-      pane: 'mineralAreas',
+      renderer: getGeoRenderer(),
       style: f => {
         const c = AREA_GROUPS[f.properties.group].color;
         return { color: c, weight: 1.5, opacity: 0.9, fillColor: c, fillOpacity: 0.22 };
       },
-      onEachFeature: (f, layer) => layer.bindPopup(() => areaPopupHtml(f.properties), { maxWidth: 300, className: 'geo-leaflet-popup' })
+      onEachFeature: (f, layer) => layer.bindPopup(() => {
+        const b = typeof layer.getBounds === 'function' ? layer.getBounds() : null;
+        const center = b && b.isValid && b.isValid() ? b.getCenter() : null;
+        return areaPopupHtml(f.properties, center);
+      }, { maxWidth: 300, className: 'geo-leaflet-popup' })
     });
-    if (state.mapMode === 'minerals') areasLayer.addTo(map);
+    if (state.mapMode === 'minerals') {
+      areasLayer.addTo(map);
+      areasLayer.bringToBack();
+    }
   }
 
   function renderGeoLayer() {
     if (!map) return;
+    const renderer = getGeoRenderer();
     if (!geoLayerGroup) {
-      geoRenderer = L.canvas({ padding: 0.3 });
       geoLayerGroup = L.layerGroup();
     }
     geoLayerGroup.clearLayers();
@@ -3278,7 +4132,7 @@
     getFilteredGeo().forEach(item => {
       const isSite = !!item.kind;
       const marker = L.circleMarker([item.lat, item.lng], {
-        renderer: geoRenderer,
+        renderer: renderer,
         radius: isSite ? 6 : 4.5,
         color: isSite ? '#0b1410' : 'rgba(0,0,0,0.55)',
         weight: isSite ? 2 : 1,
@@ -3289,9 +4143,12 @@
       marker.addTo(geoLayerGroup);
       geoMarkerById.set(item, marker);
     });
+    if (areasLayer && map.hasLayer(areasLayer)) {
+      areasLayer.bringToBack();
+    }
   }
 
-  function renderMineralsPanel() {
+  function renderMineralsPanel(opts) {
     const s = MIN_STRINGS[state.lang];
     const f = state.minerals;
 
@@ -3331,14 +4188,15 @@
       const noneOn = f.areaGroups !== null && f.areaGroups.size === 0;
       areasEl.innerHTML = `
         <div class="min-area-actions">
-          <button class="btn-pill-action ${allOn ? 'active' : ''}" data-geo-areas="all">${s.areasAll}</button>
-          <button class="btn-pill-action ${noneOn ? 'active' : ''}" data-geo-areas="none">${s.areasNone}</button>
-        </div>` + Object.keys(AREA_GROUPS).filter(g => areaCounts[g]).map(g => `
-        <button class="forest-filter-btn min-area-btn ${areaGroupVisible(g) ? 'active' : ''}" data-geo-area="${g}" aria-pressed="${areaGroupVisible(g)}">
+          <button type="button" class="btn-pill-action ${allOn ? 'active' : ''}" data-geo-areas="all">${s.areasAll}</button>
+          <button type="button" class="btn-pill-action ${noneOn ? 'active' : ''}" data-geo-areas="none">${s.areasNone}</button>
+        </div>
+        <div class="chips-wrap">` + Object.keys(AREA_GROUPS).filter(g => areaCounts[g]).map(g => `
+        <button type="button" class="forest-filter-btn min-area-btn ${areaGroupVisible(g) ? 'active' : ''}" data-geo-area="${g}" aria-pressed="${areaGroupVisible(g)}">
           <span class="area-swatch" style="background:${AREA_GROUPS[g].color}"></span>
           <span class="pill-name">${escapeHtml(AREA_GROUPS[g][state.lang])}</span>
           <span class="count-badge">${areaCounts[g]}</span>
-        </button>`).join('');
+        </button>`).join('') + `</div>`;
     }
 
     const subsEl = document.getElementById('min-substance-filters');
@@ -3350,10 +4208,10 @@
       const subs = Object.keys(c).sort((x, y) => c[y] - c[x] || x.localeCompare(y));
       if (f.substance !== 'all' && !c[f.substance]) f.substance = 'all';
       subsEl.innerHTML = [`
-        <button class="forest-filter-btn min-sub-btn ${f.substance === 'all' ? 'active' : ''}" data-geo-substance="all">
+        <button type="button" class="forest-filter-btn min-sub-btn ${f.substance === 'all' ? 'active' : ''}" data-geo-substance="all">
           <span class="pill-name">${s.allSubstances}</span><span class="count-badge">${inClass.length}</span>
         </button>`].concat(subs.map(x => `
-        <button class="forest-filter-btn min-sub-btn ${f.substance === x ? 'active' : ''}" data-geo-substance="${escapeHtml(x)}">
+        <button type="button" class="forest-filter-btn min-sub-btn ${f.substance === x ? 'active' : ''}" data-geo-substance="${escapeHtml(x)}">
           <span class="color-dot" style="background:${substanceColor(x)}"></span>
           <span class="pill-name">${escapeHtml(tv('substance', x))}</span>
           <span class="count-badge">${c[x]}</span>
@@ -3369,12 +4227,13 @@
     const searchEl = document.getElementById('input-min-search');
     if (searchEl) searchEl.placeholder = s.search;
 
-    [['txt-min-areas-title', au('areasLayer')], ['txt-min-layers-title', s.layers], ['txt-min-groups-title', s.groups], ['txt-min-class-title', s.classTitle], ['label-min-sort', s.sort], ['txt-min-results', s.results]]
+    [['txt-min-areas-title', au('areasLayer')], ['txt-min-layers-title', s.layers], ['txt-min-groups-title', s.groups], ['txt-min-class-title', s.classTitle], ['label-min-sort', s.sort], ['txt-min-tab-filters', s.tabFilters], ['txt-min-results', s.results]]
       .forEach(([id, txt]) => { const el = document.getElementById(id); if (el) el.textContent = txt; });
     const noteEl = document.getElementById('txt-min-source-note');
     if (noteEl) noteEl.textContent = `${s.appliesNote} ${s.source(GEO.mineralsFetchedAt || '—', GEO.sitesFetchedAt || '—')}`;
 
-    renderMineralsList();
+    updateFilterBadges();
+    if (!opts || !opts.skipList) renderMineralsList();
   }
 
   function renderMineralsList() {
@@ -3410,17 +4269,44 @@
     const s = MIN_STRINGS[state.lang];
     const banner = document.getElementById('active-layer-explainer');
     const items = getFilteredGeo();
-    const c = { minerals: 0, cave: 0, mine: 0, mine_abandoned: 0 };
-    items.forEach(it => { c[geoKindOf(it)]++; });
+    const c = { minerals: 0, cave: 0, cave_mce: 0, mine: 0, mine_abandoned: 0 };
+    items.forEach(it => { c[geoKindOf(it)] = (c[geoKindOf(it)] || 0) + 1; });
     banner.classList.toggle('warning-mode', items.length === 0);
+    banner.classList.toggle('auto-expanded', items.length === 0);
     document.getElementById('explainer-icon').textContent = '💎';
     document.getElementById('explainer-title').textContent = s.explTitle(items.length);
     document.getElementById('explainer-badge').textContent = 'LNEG CRM2023 · OSM';
     const nAreas = GEO_AREAS.areas.features.filter(ft => areaGroupVisible(ft.properties.group)).length;
     document.getElementById('explainer-desc').textContent = `${au('areasLayer')}: ${nAreas}. ` +
-      s.explDesc(c.minerals, c.cave, c.mine, c.mine_abandoned, GEO.mineralsFetchedAt || '—', GEO.sitesFetchedAt || '—');
+      s.explDesc(c.minerals, c.cave, c.cave_mce, c.mine, c.mine_abandoned, GEO.mineralsFetchedAt || '—', GEO.sitesFetchedAt || '—');
+    const actionBtn = document.getElementById('btn-explainer-action');
+    if (actionBtn) actionBtn.classList.add('hidden');
     const resetBtn = document.getElementById('btn-reset-filters');
-    if (resetBtn) resetBtn.classList.add('hidden');
+    if (resetBtn) resetBtn.classList.toggle('hidden', !hasActiveMineralsFilter());
+  }
+
+  function setMineralsTab(tabKey, opts) {
+    const key = tabKey === 'results' ? 'results' : 'filters';
+    state.minerals.activeTab = key;
+    const btnFilters = document.getElementById('tab-min-filters');
+    const btnResults = document.getElementById('tab-min-results');
+    const panelFilters = document.getElementById('min-panel-filters');
+    const panelResults = document.getElementById('min-panel-results');
+    if (btnFilters) {
+      btnFilters.classList.toggle('active', key === 'filters');
+      btnFilters.setAttribute('aria-selected', key === 'filters' ? 'true' : 'false');
+    }
+    if (btnResults) {
+      btnResults.classList.toggle('active', key === 'results');
+      btnResults.setAttribute('aria-selected', key === 'results' ? 'true' : 'false');
+    }
+    if (panelFilters) panelFilters.classList.toggle('hidden', key !== 'filters');
+    if (panelResults) panelResults.classList.toggle('hidden', key !== 'results');
+    const scroller = document.querySelector('#sidebar .sidebar-scrollable');
+    if (scroller) scroller.scrollTop = 0;
+    if ((!opts || !opts.keepSheet) && isMobileLayout() && sheetState === 'peek') {
+      setSheetState('half');
+    }
   }
 
   function refreshMinerals() {
@@ -3441,22 +4327,32 @@
     });
     const panel = document.getElementById('minerals-panel');
     if (panel) panel.classList.toggle('hidden', !isMin);
+    const minHead = document.getElementById('minerals-sticky-head');
+    if (minHead) minHead.classList.toggle('hidden', !isMin);
 
-    const forestLayers = [wmsLayer, locationsLayerGroup, inatLayerGroup, highlightParcelLayer].filter(Boolean);
+    const forestLayers = [wmsLayer, cpvLayer, locationsLayerGroup, inatLayerGroup, highlightParcelLayer].filter(Boolean);
     if (isMin) {
+      if (inatMapAbort) { inatMapAbort.abort(); inatMapAbort = null; }
+      inatMapReqId++;
+      if (parcelAbort) { parcelAbort.abort(); parcelAbort = null; }
+      parcelReqId++;
       forestLayers.forEach(l => map.removeLayer(l));
       const inspector = document.getElementById('parcel-inspector');
       if (inspector) inspector.classList.add('hidden');
-      renderMineralsPanel();
+      renderMineralsPanel({ skipList: true });
+      setMineralsTab(state.minerals.activeTab || 'filters', { keepSheet: true });
       renderAreasLayer();
       renderGeoLayer();
       geoLayerGroup.addTo(map);
+      renderMineralsList();
       updateMineralsExplainer();
     } else {
       if (geoLayerGroup) map.removeLayer(geoLayerGroup);
       if (areasLayer) map.removeLayer(areasLayer);
+      if (geoRenderer && map.hasLayer(geoRenderer)) map.removeLayer(geoRenderer);
       forestLayers.forEach(l => l.addTo(map));
       updateWmsLayer();
+      updateCpvLayer();
       updateActiveLayerExplainer();
     }
     measureSheetPeek();
@@ -3466,6 +4362,11 @@
     document.querySelectorAll('.map-mode-btn').forEach(btn => {
       btn.addEventListener('click', () => setMapMode(btn.getAttribute('data-map-mode')));
     });
+
+    const tabMinFilters = document.getElementById('tab-min-filters');
+    const tabMinResults = document.getElementById('tab-min-results');
+    if (tabMinFilters) tabMinFilters.addEventListener('click', () => setMineralsTab('filters'));
+    if (tabMinResults) tabMinResults.addEventListener('click', () => setMineralsTab('results'));
 
     const panel = document.getElementById('minerals-panel');
     if (!panel) return;
@@ -3480,11 +4381,11 @@
       if (layerBtn) {
         const k = layerBtn.getAttribute('data-geo-layer');
         state.minerals.layers[k] = !state.minerals.layers[k];
-        renderMineralsPanel();
+        renderMineralsPanel({ skipList: true });
         refreshMinerals();
       } else if (groupBtn) {
         state.minerals.group = groupBtn.getAttribute('data-geo-group');
-        renderMineralsPanel();
+        renderMineralsPanel({ skipList: true });
         refreshMinerals();
         collapseSheetOnMobile();
       } else if (areaBtn || areasBtn) {
@@ -3496,12 +4397,13 @@
           if (set.has(g)) set.delete(g); else set.add(g);
           state.minerals.areaGroups = set.size === Object.keys(AREA_GROUPS).length ? null : set;
         }
-        renderMineralsPanel();
+        renderMineralsPanel({ skipList: true });
         renderAreasLayer();
+        renderMineralsList();
         updateMineralsExplainer();
       } else if (subBtn) {
         state.minerals.substance = subBtn.getAttribute('data-geo-substance');
-        renderMineralsPanel();
+        renderMineralsPanel({ skipList: true });
         refreshMinerals();
         collapseSheetOnMobile();
       } else if (listBtn) {
@@ -3521,17 +4423,35 @@
       sortSel.addEventListener('change', () => {
         state.minerals.sort = sortSel.value;
         renderMineralsList();
+        if (state.minerals.activeTab !== 'results') setMineralsTab('results');
       });
     }
     const search = document.getElementById('input-min-search');
+    const clearMinBtn = document.getElementById('btn-clear-min-search');
     if (search) {
       let t = null;
+      search.addEventListener('focus', () => {
+        if (isMobileLayout() && sheetState === 'peek') setSheetState('half');
+      });
       search.addEventListener('input', () => {
+        if (clearMinBtn) clearMinBtn.classList.toggle('hidden', !search.value);
+        if (search.value.trim() && state.minerals.activeTab !== 'results') {
+          setMineralsTab('results');
+        }
         clearTimeout(t);
         t = setTimeout(() => {
           state.minerals.query = search.value;
           refreshMinerals();
         }, 200);
+      });
+    }
+    if (clearMinBtn && search) {
+      clearMinBtn.addEventListener('click', () => {
+        search.value = '';
+        state.minerals.query = '';
+        clearMinBtn.classList.add('hidden');
+        refreshMinerals();
+        search.focus();
       });
     }
   }
@@ -3545,6 +4465,7 @@
     if (state.mapMode === 'minerals') {
       renderMineralsPanel();
       if (geoLayerGroup) geoLayerGroup.eachLayer(l => l.isPopupOpen() && l.closePopup());
+      if (areasLayer) areasLayer.eachLayer(l => l.isPopupOpen() && l.closePopup());
       updateMineralsExplainer();
     }
   }
@@ -3577,14 +4498,14 @@
     if (isMobileLayout() && sheetState !== 'peek') setSheetState('peek');
   }
 
-  // Collapsed height = grab handle + date pickers, so month/decade stay one tap away
+  // Collapsed height = grab handle + pinned controls, so key controls stay one tap away
   function measureSheetPeek() {
     const sidebar = document.getElementById('sidebar');
-    const pickers = document.querySelector(state.mapMode === 'minerals' ? '#minerals-layers-card' : '#date-card .date-pickers-row');
+    const pickers = document.querySelector(state.mapMode === 'minerals' ? '#minerals-sticky-head' : '#date-card .decade-segmented');
     if (!sidebar || !pickers || !isMobileLayout()) return;
     const prev = sidebar.style.transform;
     sidebar.style.transform = 'none';
-    const peek = Math.ceil(pickers.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().top + 14);
+    const peek = Math.ceil(pickers.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().top + 12);
     sidebar.style.transform = prev;
     if (peek > 60 && peek < 320) {
       document.documentElement.style.setProperty('--sheet-peek', `${peek}px`);
@@ -3603,7 +4524,7 @@
       measureSheetPeek();
     });
 
-    // Drag the handle (or the collapsed date card) to resize; a short tap toggles
+    // Drag the handle (or the collapsed top bar) to resize; a short tap toggles
     let startY = 0;
     let startOffset = 0;
     let dragging = false;
@@ -3656,7 +4577,7 @@
       setSheetState(next);
     };
 
-    [handle, sidebar.querySelector('.date-card .card-header-flex')].forEach(el => {
+    [handle, sidebar.querySelector('#date-card .date-bar-top'), sidebar.querySelector('#minerals-sticky-head')].forEach(el => {
       if (!el) return;
       el.addEventListener('pointerdown', onDown);
       el.addEventListener('pointermove', onMove);
@@ -3688,16 +4609,54 @@
     const btnToggleSidebar = document.getElementById('btn-toggle-sidebar');
     if (btnToggleSidebar) {
       btnToggleSidebar.addEventListener('click', () => {
-        setSheetState(sheetState === 'peek' ? 'half' : 'peek');
+        if (isMobileLayout()) {
+          setSheetState(sheetState === 'peek' ? 'half' : 'peek');
+          return;
+        }
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+        document.body.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+        btnToggleSidebar.setAttribute('aria-expanded', state.sidebarCollapsed ? 'false' : 'true');
+        const s = UI_STRINGS[state.lang] || UI_STRINGS.ru;
+        const lbl = state.sidebarCollapsed ? s.toggleSidebarShow : s.toggleSidebarHide;
+        btnToggleSidebar.title = lbl;
+        btnToggleSidebar.setAttribute('aria-label', lbl);
+        setTimeout(() => { if (map) map.invalidateSize(); }, 260);
       });
     }
 
-    // Mobile: explainer collapses to its title; tap to read the full explanation
+    // Explainer collapses to 1 line by default; click or Enter/Space expands full details
     const explainer = document.getElementById('active-layer-explainer');
     if (explainer) {
       explainer.addEventListener('click', e => {
-        if (e.target.closest('#btn-reset-filters')) return;
+        if (e.target.closest('#btn-reset-filters, #btn-explainer-action')) return;
         explainer.classList.toggle('expanded');
+      });
+      explainer.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          if (e.target.closest('#btn-reset-filters, #btn-explainer-action')) return;
+          e.preventDefault();
+          explainer.classList.toggle('expanded');
+        }
+      });
+    }
+
+    // Dismiss bottom-center parcel click hint pill
+    const btnDismissHint = document.getElementById('btn-dismiss-hint');
+    if (btnDismissHint) {
+      btnDismissHint.addEventListener('click', () => {
+        const hintEl = document.getElementById('map-hint-instruction');
+        if (hintEl) hintEl.classList.add('hidden');
+      });
+    }
+
+    // Explainer quick action (e.g. jump to late October when yellowing has 0 matches)
+    const btnExplainerAction = document.getElementById('btn-explainer-action');
+    if (btnExplainerAction) {
+      btnExplainerAction.addEventListener('click', () => {
+        const targetMonth = parseInt(btnExplainerAction.getAttribute('data-month'), 10);
+        const targetDecade = btnExplainerAction.getAttribute('data-decade');
+        if (!targetMonth || !targetDecade) return;
+        jumpToPeriod(targetMonth, targetDecade);
       });
     }
 
@@ -3711,25 +4670,47 @@
       });
     });
 
-    // Reset to Today (16 Oct)
+    // Reset to Today (live date)
     const btnResetToday = document.getElementById('btn-reset-today');
     if (btnResetToday) {
       btnResetToday.addEventListener('click', () => {
-        state.month = 10;
-        state.decade = 'mid';
+        const td = getTodayDateInfo();
+        state.month = td.month;
+        state.decade = td.decade;
         state.specificSpecies = 'all';
 
-        const selMonth = document.getElementById('select-month');
-        const selDecade = document.getElementById('select-decade');
-        if (selMonth) selMonth.value = '10';
-        if (selDecade) selDecade.value = 'mid';
+        const selSp = document.getElementById('select-specific-species');
+        if (selSp) selSp.value = 'all';
+        syncTimeControls();
 
+        syncFilterButtons();
+        updateSeasonTag();
         updateWmsLayer();
         updateSeasonBanner();
         renderActivePhenomenonCard();
         renderQuickSpeciesPills();
         renderLocationMarkers();
         renderSpeciesList(getFilteredSpecies());
+        updateFilterBadges();
+        if (state.inatLiveEnabled && state.mapMode === 'forests') {
+          loadInatObservations();
+        }
+      });
+    }
+
+    // Month Stepper Arrows
+    const btnPrevMonth = document.getElementById('btn-prev-month');
+    const btnNextMonth = document.getElementById('btn-next-month');
+    if (btnPrevMonth) {
+      btnPrevMonth.addEventListener('click', () => {
+        const prev = state.month === 1 ? 12 : state.month - 1;
+        jumpToPeriod(prev, state.decade);
+      });
+    }
+    if (btnNextMonth) {
+      btnNextMonth.addEventListener('click', () => {
+        const next = state.month === 12 ? 1 : state.month + 1;
+        jumpToPeriod(next, state.decade);
       });
     }
 
@@ -3738,6 +4719,8 @@
     if (selectMonth) {
       selectMonth.addEventListener('change', e => {
         state.month = parseInt(e.target.value, 10);
+        syncTimeControls();
+        updateSeasonTag();
         updateWmsLayer();
         updateSeasonBanner();
         renderActivePhenomenonCard();
@@ -3746,16 +4729,33 @@
       });
     }
 
-    // Decade Selector
+    // Decade Segmented Buttons + Synced Select
+    document.querySelectorAll('.decade-seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dec = btn.getAttribute('data-decade');
+        if (dec) jumpToPeriod(state.month, dec);
+      });
+    });
+
     const selectDecade = document.getElementById('select-decade');
     if (selectDecade) {
       selectDecade.addEventListener('change', e => {
         state.decade = e.target.value;
+        syncTimeControls();
         updateWmsLayer();
         updateSeasonBanner();
         renderActivePhenomenonCard();
         renderLocationMarkers();
         renderSpeciesList(getFilteredSpecies());
+      });
+    }
+
+    // Expandable Season Summary Strip
+    const seasonBanner = document.getElementById('season-summary-banner');
+    if (seasonBanner) {
+      seasonBanner.addEventListener('click', () => {
+        const expanded = seasonBanner.classList.toggle('expanded');
+        seasonBanner.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       });
     }
 
@@ -3809,10 +4809,16 @@
       });
     }
 
-    // Explainer Banner Reset Button
+    // Explainer & Sidebar Reset Buttons
     const btnResetFilters = document.getElementById('btn-reset-filters');
     if (btnResetFilters) {
       btnResetFilters.addEventListener('click', () => {
+        resetAllFilters();
+      });
+    }
+    const btnSidebarReset = document.getElementById('btn-sidebar-reset-filters');
+    if (btnSidebarReset) {
+      btnSidebarReset.addEventListener('click', () => {
         resetAllFilters();
       });
     }
@@ -3823,21 +4829,56 @@
       toggleWmsCos.addEventListener('change', e => {
         state.wmsEnabled = e.target.checked;
         updateWmsLayer();
+        updateFilterBadges();
       });
     }
 
-    // iNaturalist Live Toggle
+    // WMS COS Opacity Slider
+    const rangeOpacity = document.getElementById('range-wms-opacity');
+    const valOpacity = document.getElementById('val-wms-opacity');
+    if (rangeOpacity) {
+      rangeOpacity.addEventListener('input', e => {
+        const pct = parseInt(e.target.value, 10);
+        state.wmsOpacity = Math.max(0.2, Math.min(1, pct / 100));
+        if (valOpacity) valOpacity.textContent = `${pct}%`;
+        if (wmsLayer) wmsLayer.setOpacity(state.wmsOpacity);
+        updateFilterBadges();
+      });
+    }
+
+    // DGT CPV Vegetation Loss Layer Toggle (off by default)
+    const toggleWmsCpv = document.getElementById('toggle-wms-cpv');
+    if (toggleWmsCpv) {
+      toggleWmsCpv.addEventListener('change', e => {
+        state.cpvEnabled = e.target.checked;
+        updateCpvLayer();
+        updateFilterBadges();
+      });
+    }
+
+    // iNaturalist Live Toggle (sidebar + map toolbar button)
     const toggleInatLive = document.getElementById('toggle-inat-live');
     if (toggleInatLive) {
       toggleInatLive.addEventListener('change', e => {
         state.inatLiveEnabled = e.target.checked;
         if (state.inatLiveEnabled) {
           loadInatObservations();
-        } else if (inatLayerGroup) {
-          inatLayerGroup.clearLayers();
-          const inatStatusText = document.getElementById('txt-inat-status');
-          if (inatStatusText) inatStatusText.textContent = 'iNaturalist: Inativo';
+        } else {
+          if (inatMapAbort) { inatMapAbort.abort(); inatMapAbort = null; }
+          inatMapReqId++;
+          inatLastCount = null;
+          if (inatLayerGroup) inatLayerGroup.clearLayers();
+          updateInatStatusLabel();
         }
+        updateFilterBadges();
+      });
+    }
+
+    const inatStatusBtn = document.getElementById('inat-status');
+    if (inatStatusBtn && toggleInatLive) {
+      inatStatusBtn.addEventListener('click', () => {
+        toggleInatLive.checked = !toggleInatLive.checked;
+        toggleInatLive.dispatchEvent(new Event('change'));
       });
     }
 
@@ -3847,12 +4888,11 @@
       btnToggleMarkers.addEventListener('click', () => {
         state.markersVisible = !state.markersVisible;
         btnToggleMarkers.classList.toggle('active', state.markersVisible);
+        const s = UI_STRINGS[state.lang];
+        const lblText = state.markersVisible ? s.btnMarkersOn : s.btnMarkersOff;
         const lbl = document.getElementById('txt-btn-markers');
-        if (lbl) {
-          lbl.textContent = state.markersVisible
-            ? UI_STRINGS[state.lang].btnMarkersOn
-            : UI_STRINGS[state.lang].btnMarkersOff;
-        }
+        if (lbl) lbl.textContent = lblText;
+        btnToggleMarkers.title = lblText;
         renderLocationMarkers();
       });
     }
@@ -3863,12 +4903,13 @@
       btnCycleBasemap.addEventListener('click', cycleBaseMap);
     }
 
-    // Search Input
+    // Search Input & Clear Button
     const searchInput = document.getElementById('input-search');
     const btnClearSearch = document.getElementById('btn-clear-search');
     if (searchInput) {
       searchInput.addEventListener('input', e => {
         state.searchQuery = e.target.value;
+        if (btnClearSearch) btnClearSearch.classList.toggle('hidden', !e.target.value);
         renderLocationMarkers();
         renderSpeciesList(getFilteredSpecies());
       });
@@ -3877,48 +4918,109 @@
       btnClearSearch.addEventListener('click', () => {
         searchInput.value = '';
         state.searchQuery = '';
+        btnClearSearch.classList.add('hidden');
         renderLocationMarkers();
         renderSpeciesList(getFilteredSpecies());
+        searchInput.focus();
       });
     }
 
-    // Results Sub-tabs
+    // Delegated clicks for Locations (quick-locate pin + modal) and Species lists
+    const listLocEl = document.getElementById('list-locations');
+    if (listLocEl) {
+      listLocEl.addEventListener('click', e => {
+        const locateBtn = e.target.closest('[data-locate-id]');
+        if (locateBtn) {
+          const loc = DATA.getLocationById(locateBtn.getAttribute('data-locate-id'));
+          if (loc && map) {
+            collapseSheetOnMobile();
+            map.setView([loc.lat, loc.lng], Math.max(map.getZoom(), 11), { animate: true });
+            const marker = locationMarkers[loc.id];
+            if (marker) setTimeout(() => marker.openPopup(), 350);
+          }
+          return;
+        }
+        const card = e.target.closest('[data-loc-id]');
+        if (card) openLocationModal(card.getAttribute('data-loc-id'));
+      });
+    }
+    const listSpEl = document.getElementById('list-species');
+    if (listSpEl) {
+      listSpEl.addEventListener('click', e => {
+        const card = e.target.closest('[data-sp-id]');
+        if (card) openSpeciesModal(card.getAttribute('data-sp-id'));
+      });
+    }
+
+    // Delegated clicks for IFN6 clickable species bars
+    const statsContentEl = document.getElementById('stats-content');
+    if (statsContentEl) {
+      statsContentEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-stat-sp]');
+        if (btn) filterBySpecies(btn.getAttribute('data-stat-sp'));
+      });
+    }
+
+    // Unified 4-Tab Sidebar Navigation (Filters / Places / Species / IFN6)
+    const tabBtnFilters = document.getElementById('tab-btn-filters');
     const tabBtnLoc = document.getElementById('tab-btn-locations');
     const tabBtnSp = document.getElementById('tab-btn-species');
     const tabBtnSt = document.getElementById('tab-btn-stats');
+    const panelFilters = document.getElementById('panel-filters');
+    const resultsSection = document.getElementById('sidebar-results');
+    const searchWrap = document.getElementById('forest-search-wrap');
     const listLoc = document.getElementById('list-locations');
     const listSp = document.getElementById('list-species');
     const panelSt = document.getElementById('panel-stats');
 
-    function setActiveTab(tabKey) {
-      state.activeTab = tabKey;
-      [tabBtnLoc, tabBtnSp, tabBtnSt].forEach(b => b && b.classList.remove('active'));
-      [listLoc, listSp, panelSt].forEach(p => p && p.classList.add('hidden'));
+    function setActiveTab(tabKey, opts) {
+      const key = ['filters', 'locations', 'species', 'stats'].indexOf(tabKey) !== -1 ? tabKey : 'filters';
+      state.activeTab = key;
+      [[tabBtnFilters, 'filters'], [tabBtnLoc, 'locations'], [tabBtnSp, 'species'], [tabBtnSt, 'stats']].forEach(([b, k]) => {
+        if (!b) return;
+        const on = k === key;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
 
-      if (tabKey === 'locations') {
-        if (tabBtnLoc) tabBtnLoc.classList.add('active');
+      if (panelFilters) panelFilters.classList.toggle('hidden', key !== 'filters');
+      if (resultsSection) resultsSection.classList.toggle('hidden', key === 'filters');
+      if (searchWrap) searchWrap.classList.toggle('hidden', key !== 'locations' && key !== 'species');
+
+      [listLoc, listSp, panelSt].forEach(p => p && p.classList.add('hidden'));
+      if (key === 'locations') {
         if (listLoc) listLoc.classList.remove('hidden');
-      } else if (tabKey === 'species') {
-        if (tabBtnSp) tabBtnSp.classList.add('active');
+      } else if (key === 'species') {
         if (listSp) listSp.classList.remove('hidden');
         renderSpeciesList(getFilteredSpecies());
-      } else if (tabKey === 'stats') {
-        if (tabBtnSt) tabBtnSt.classList.add('active');
+      } else if (key === 'stats') {
         if (panelSt) panelSt.classList.remove('hidden');
         renderStatsPanel();
       }
+
+      const scroller = document.querySelector('#sidebar .sidebar-scrollable');
+      if (scroller) scroller.scrollTop = 0;
+      if ((!opts || !opts.keepSheet) && isMobileLayout() && sheetState === 'peek') {
+        setSheetState('half');
+      }
     }
 
+    if (tabBtnFilters) tabBtnFilters.addEventListener('click', () => setActiveTab('filters'));
     if (tabBtnLoc) tabBtnLoc.addEventListener('click', () => setActiveTab('locations'));
     if (tabBtnSp) tabBtnSp.addEventListener('click', () => setActiveTab('species'));
     if (tabBtnSt) tabBtnSt.addEventListener('click', () => setActiveTab('stats'));
 
+    const btnJumpPlaces = document.getElementById('btn-jump-places');
+    if (btnJumpPlaces) btnJumpPlaces.addEventListener('click', () => setActiveTab('locations'));
+
     // Legend Toggle
     const legendEl = document.getElementById('map-legend');
     const legendHeader = document.getElementById('legend-header');
+    const btnToggleLegend = document.getElementById('btn-toggle-legend');
     if (legendHeader && legendEl) {
       legendHeader.addEventListener('click', () => {
-        legendEl.classList.toggle('collapsed');
+        const collapsed = legendEl.classList.toggle('collapsed');
+        if (btnToggleLegend) btnToggleLegend.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
       });
     }
 
@@ -3928,6 +5030,7 @@
     if (btnCloseInspector && inspectorEl) {
       btnCloseInspector.addEventListener('click', () => {
         inspectorEl.classList.add('hidden');
+        state.inspectedParcel = null;
         if (highlightParcelLayer && map) {
           map.removeLayer(highlightParcelLayer);
           highlightParcelLayer = null;
@@ -3938,7 +5041,15 @@
     const btnZoomParcel = document.getElementById('btn-zoom-parcel');
     if (btnZoomParcel) {
       btnZoomParcel.addEventListener('click', () => {
-        if (state.inspectedParcel && state.inspectedParcel.latlng && map) {
+        if (!state.inspectedParcel || !map) return;
+        if (highlightParcelLayer && typeof highlightParcelLayer.getBounds === 'function') {
+          const bounds = highlightParcelLayer.getBounds();
+          if (bounds && bounds.isValid && bounds.isValid()) {
+            map.fitBounds(bounds, { maxZoom: 16, padding: [40, 40], animate: true });
+            return;
+          }
+        }
+        if (state.inspectedParcel.latlng) {
           map.setView(state.inspectedParcel.latlng, 14, { animate: true });
         }
       });
@@ -3984,6 +5095,8 @@
           if (marker) {
             setTimeout(() => marker.openPopup(), 400);
           }
+        } else if (state.selectedSpecies) {
+          filterBySpecies(state.selectedSpecies.id);
         }
       });
     }
@@ -3998,11 +5111,22 @@
       });
     }
 
-    // Escape key modal dismissal
+    // Escape key modal & inspector dismissal
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
-        if (modalSources) modalSources.classList.add('hidden');
-        if (modalDetail) modalDetail.classList.add('hidden');
+        const srcOpen = modalSources && !modalSources.classList.contains('hidden');
+        const detOpen = modalDetail && !modalDetail.classList.contains('hidden');
+        if (srcOpen || detOpen) {
+          if (modalSources) modalSources.classList.add('hidden');
+          if (modalDetail) modalDetail.classList.add('hidden');
+        } else if (inspectorEl && !inspectorEl.classList.contains('hidden')) {
+          inspectorEl.classList.add('hidden');
+          state.inspectedParcel = null;
+          if (highlightParcelLayer && map) {
+            map.removeLayer(highlightParcelLayer);
+            highlightParcelLayer = null;
+          }
+        }
       }
     });
 
@@ -4013,6 +5137,24 @@
         });
       }
     });
+
+    // Clickable months inside the 12-month phenology calendar
+    const phenoCalEl = document.getElementById('detail-phenology-calendar');
+    if (phenoCalEl) {
+      phenoCalEl.addEventListener('click', e => {
+        const col = e.target.closest('[data-month]');
+        if (!col) return;
+        const m = parseInt(col.getAttribute('data-month'), 10);
+        if (m >= 1 && m <= 12) {
+          jumpToPeriod(m, state.decade);
+          if (state.selectedLocation) openLocationModal(state.selectedLocation.id);
+          else if (state.selectedSpecies) openSpeciesModal(state.selectedSpecies.id);
+        }
+      });
+    }
+
+    // Sync initial tab state without expanding mobile sheet
+    setActiveTab(state.activeTab, { keepSheet: true });
   }
 
   // =========================================================================
@@ -4031,12 +5173,17 @@
   // Initialization Routine
   // =========================================================================
   function init() {
+    const minHead = document.getElementById('minerals-sticky-head');
+    if (minHead) minHead.classList.add('hidden');
+
+    syncTimeControls();
     initMap();
     bindEvents();
     bindMineralsEvents();
     updateLanguage(state.lang);
     updateMineralsLanguage();
     syncFilterButtons();
+    updateFilterBadges();
     measureSheetPeek();
   }
 
