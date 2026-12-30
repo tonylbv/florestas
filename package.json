@@ -4,6 +4,7 @@
   "description": "Static site; Node is only used by the data scripts in scripts/.",
   "scripts": {
     "fetch:geo": "node scripts/fetch-geodata.mjs",
+    "fetch:cos": "node scripts/fetch-cos-overview.mjs",
     "import:lneg": "node scripts/import-lneg-shapefiles.mjs"
   },
   "devDependencies": {

@@ -2738,6 +2738,49 @@ a.btn-sm {
   color: #fbbf24;
 }
 
+.active-layer-explainer.wms-loading {
+  overflow: hidden;
+  border-color: rgba(82, 183, 136, 0.4);
+}
+
+.active-layer-explainer.wms-loading::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(82, 183, 136, 0.9), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: wms-loading-bar 1.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.active-layer-explainer.wms-loading .explainer-icon {
+  animation: wms-icon-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes wms-loading-bar {
+  0% { background-position: -50% 0; }
+  100% { background-position: 150% 0; }
+}
+
+@keyframes wms-icon-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .active-layer-explainer.wms-loading::after {
+    animation: none;
+    background: rgba(82, 183, 136, 0.55);
+  }
+  .active-layer-explainer.wms-loading .explainer-icon {
+    animation: none;
+  }
+}
+
 .explainer-chevron {
   font-size: 0.68rem;
   color: var(--text-dim);

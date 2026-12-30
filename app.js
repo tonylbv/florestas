@@ -121,16 +121,26 @@
     }
   };
 
+  // Official DGT mainland Portugal bounds (COS-S2:cos2025v1-s2 EX_GeographicBoundingBox)
+  const PORTUGAL_WMS_BOUNDS = [[36.70, -9.90], [42.20, -6.15]];
+  const COS_OVERVIEW_URL = 'cos-overview.png';
+  const COS_OVERVIEW_MAX_ZOOM = 8;
+  const INAT_CACHE_TTL_MS = 5 * 60 * 1000;
+
   // Map and layer references
   let map = null;
   let baseTileLayers = [];
+  let cosOverviewLayer = null;
+  let cosOverviewFailed = false;
   let wmsLayer = null;
+  let lastWmsCql = null;
+  let lastWmsZoomWasOverview = true;
   let cpvLayer = null;
   let locationsLayerGroup = null;
   let inatLayerGroup = null;
   let highlightParcelLayer = null;
 
-  // Request sequence guards & abort controllers
+  // Request sequence guards, abort controllers & caches
   let inatMapReqId = 0;
   let inatMapAbort = null;
   let inatModalReqId = 0;
@@ -138,6 +148,14 @@
   let parcelReqId = 0;
   let parcelAbort = null;
   let inatLastCount = null; // null = not loaded, number = loaded count, 'error' = failed
+  const inatMapCache = new Map();
+
+  // Dirty flags for lazy-rendered sidebar tabs
+  const sidebarTabDirty = { locations: true, species: true, stats: true };
+
+  // Location status memoization cache keyed by `${month}.${decade}`
+  let locStatusCacheKey = '';
+  const locStatusCache = new Map();
 
   // Marker cache for quick lookup
   const locationMarkers = {};
@@ -819,6 +837,14 @@
     const decadeNum = decade === 'early' ? 1 : decade === 'mid' ? 2 : 3;
     const periodKey = `${month}.${decadeNum}`;
 
+    if (periodKey !== locStatusCacheKey) {
+      locStatusCacheKey = periodKey;
+      locStatusCache.clear();
+    }
+    if (loc && loc.id && locStatusCache.has(loc.id)) {
+      return locStatusCache.get(loc.id);
+    }
+
     const locSpecies = (loc.speciesIds || [])
       .map(id => DATA.getSpeciesById(id))
       .filter(Boolean);
@@ -874,7 +900,7 @@
       }
     }
 
-    return {
+    const result = {
       isFlowering,
       isFruiting,
       floweringSpecies,
@@ -882,6 +908,10 @@
       foliage: dominantFoliage,
       periodKey
     };
+    if (loc && loc.id) {
+      locStatusCache.set(loc.id, result);
+    }
+    return result;
   }
 
   // =========================================================================
@@ -1143,7 +1173,7 @@
     esriDarkBase.addTo(map);
     esriDarkRef.addTo(map);
 
-    // DGT COS 2025 WMS Layer
+    // DGT COS 2025 WMS / overview layer
     updateWmsLayer();
 
     // Layer groups for markers
@@ -1153,16 +1183,39 @@
     // Click on map to inspect official DGT COS 2025 polygon
     map.on('click', onMapClick);
 
-    // Responsive zoom style for clean markers at distance
-    map.on('zoomend', updateMarkerZoomStyle);
+    // Responsive zoom style + switch between instant COS overview (<= Z8) and live WMS (>= Z9)
+    map.on('zoomend', () => {
+      updateMarkerZoomStyle();
+      if (state.wmsEnabled && state.mapMode === 'forests' && !cosOverviewFailed && calculateActiveCql() === FOREST_TYPE_CQL.all) {
+        if ((map.getZoom() <= COS_OVERVIEW_MAX_ZOOM) !== lastWmsZoomWasOverview) {
+          updateWmsLayer();
+        }
+      }
+    });
     updateMarkerZoomStyle();
 
-    // Render location markers & live iNaturalist
-    renderLocationMarkers();
-
+    // Defer live iNaturalist fetch off the critical startup path
     if (state.inatLiveEnabled) {
-      loadInatObservations();
+      scheduleInitialInatLoad();
     }
+  }
+
+  function scheduleInitialInatLoad() {
+    const run = () => {
+      if (state.inatLiveEnabled && state.mapMode === 'forests') {
+        loadInatObservations();
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      setTimeout(run, 150);
+    }
+  }
+
+  function setWmsLoadingState(isLoading) {
+    const explainer = document.getElementById('active-layer-explainer');
+    if (explainer) explainer.classList.toggle('wms-loading', !!isLoading);
   }
 
   function updateMarkerZoomStyle() {
@@ -1198,11 +1251,14 @@
     const next = baseTileLayers[state.baseMapIndex];
     next.layers.forEach(l => l.addTo(map));
 
-    // Keep WMS overlays on top (CPV above COS)
-    if (wmsLayer) {
+    // Keep WMS/overview overlays on top (CPV above COS)
+    if (cosOverviewLayer && map.hasLayer(cosOverviewLayer)) {
+      cosOverviewLayer.bringToFront();
+    }
+    if (wmsLayer && map.hasLayer(wmsLayer)) {
       wmsLayer.bringToFront();
     }
-    if (cpvLayer) {
+    if (cpvLayer && map.hasLayer(cpvLayer)) {
       cpvLayer.bringToFront();
     }
 
@@ -1219,35 +1275,90 @@
 
     const cql = calculateActiveCql();
 
-    if (!wmsLayer) {
-      if (!state.wmsEnabled) {
-        updateActiveLayerExplainer();
-        return;
+    if (!state.wmsEnabled) {
+      if (cosOverviewLayer && map.hasLayer(cosOverviewLayer)) {
+        map.removeLayer(cosOverviewLayer);
       }
+      if (wmsLayer) {
+        map.removeLayer(wmsLayer);
+        wmsLayer = null;
+        lastWmsCql = null;
+      }
+      setWmsLoadingState(false);
+      updateActiveLayerExplainer();
+      return;
+    }
 
+    const isDefaultAll = cql === FOREST_TYPE_CQL.all;
+    const useOverview = !cosOverviewFailed && isDefaultAll && map.getZoom() <= COS_OVERVIEW_MAX_ZOOM;
+    lastWmsZoomWasOverview = useOverview;
+
+    if (useOverview) {
+      if (wmsLayer && map.hasLayer(wmsLayer)) {
+        map.removeLayer(wmsLayer);
+      }
+      setWmsLoadingState(false);
+      if (!cosOverviewLayer) {
+        cosOverviewLayer = L.imageOverlay(COS_OVERVIEW_URL, PORTUGAL_WMS_BOUNDS, {
+          opacity: state.wmsOpacity,
+          interactive: false,
+          alt: ''
+        });
+        cosOverviewLayer.on('error', () => {
+          cosOverviewFailed = true;
+          updateWmsLayer();
+        });
+      }
+      cosOverviewLayer.setOpacity(state.wmsOpacity);
+      if (!map.hasLayer(cosOverviewLayer)) {
+        cosOverviewLayer.addTo(map);
+      }
+      if (cpvLayer && map.hasLayer(cpvLayer)) cpvLayer.bringToFront();
+      updateActiveLayerExplainer();
+      return;
+    }
+
+    // Filtered views or zoom >= 9 use live DGT WMS. Keep the overview image only
+    // briefly when zooming into the unfiltered default view so the screen stays painted.
+    if (!isDefaultAll && cosOverviewLayer && map.hasLayer(cosOverviewLayer)) {
+      map.removeLayer(cosOverviewLayer);
+    }
+
+    if (!wmsLayer) {
       wmsLayer = L.tileLayer.wms(DATA.wmsConfig.url, {
         layers: 'COS-S2:cos2025v1-s2',
-        format: 'image/png',
+        format: 'image/png8',
         transparent: true,
         version: '1.1.1',
         opacity: state.wmsOpacity,
         maxZoom: 19,
+        bounds: PORTUGAL_WMS_BOUNDS,
+        updateWhenIdle: true,
+        updateWhenZooming: false,
         CQL_FILTER: cql,
-        _t: Date.now(),
         attribution: 'Oficial DGT (Direção-Geral do Território COS 2025v1)'
-      }).addTo(map);
-      if (cpvLayer) cpvLayer.bringToFront();
+      });
+      wmsLayer.on('loading', () => setWmsLoadingState(true));
+      wmsLayer.on('load', () => {
+        setWmsLoadingState(false);
+        if (cosOverviewLayer && map && map.hasLayer(cosOverviewLayer) && (map.getZoom() > COS_OVERVIEW_MAX_ZOOM || lastWmsCql !== FOREST_TYPE_CQL.all)) {
+          map.removeLayer(cosOverviewLayer);
+        }
+      });
+      lastWmsCql = cql;
+      wmsLayer.addTo(map);
     } else {
-      if (!state.wmsEnabled) {
-        map.removeLayer(wmsLayer);
-        wmsLayer = null;
-        updateActiveLayerExplainer();
-        return;
-      }
       wmsLayer.setOpacity(state.wmsOpacity);
-      wmsLayer.setParams({ CQL_FILTER: cql, _t: Date.now() });
+      if (!map.hasLayer(wmsLayer)) {
+        wmsLayer.addTo(map);
+      }
+      if (cql !== lastWmsCql) {
+        wmsLayer.setParams({ CQL_FILTER: cql });
+        lastWmsCql = cql;
+      }
     }
 
+    if (cpvLayer && map.hasLayer(cpvLayer)) cpvLayer.bringToFront();
     updateActiveLayerExplainer();
   }
 
@@ -1267,11 +1378,14 @@
       const cpvCfg = (DATA.wmsConfig.layers && DATA.wmsConfig.layers.cpv2026) || { id: 'DRFloresta:CPV' };
       cpvLayer = L.tileLayer.wms(DATA.wmsConfig.url, {
         layers: cpvCfg.id,
-        format: 'image/png',
+        format: 'image/png8',
         transparent: true,
         version: '1.1.1',
         opacity: 0.78,
         maxZoom: 19,
+        bounds: PORTUGAL_WMS_BOUNDS,
+        updateWhenIdle: true,
+        updateWhenZooming: false,
         attribution: 'DGT DRFloresta:CPV (2025–2026)'
       }).addTo(map);
     } else if (!map.hasLayer(cpvLayer)) {
@@ -1521,6 +1635,7 @@
     if (!map || !locationsLayerGroup) return;
 
     locationsLayerGroup.clearLayers();
+    Object.keys(locationMarkers).forEach(k => delete locationMarkers[k]);
 
     if (!state.markersVisible) {
       renderLocationsList(getFilteredLocations());
@@ -1594,7 +1709,7 @@
         className: 'custom-leaflet-tooltip'
       });
 
-      const popupContent = `
+      marker.bindPopup(() => `
         <div class="custom-popup-content">
           <h4 class="custom-popup-title">${escapeHtml(fullTitle)}</h4>
           <p class="custom-popup-sub">${escapeHtml(loc.region)} • ${loc.elevationM}m ${walkScore ? '• ' + walkScore : ''}</p>
@@ -1608,9 +1723,7 @@
           </button>
           <a class="popup-gmaps-link" href="${googleMapsUrl(loc.lat, loc.lng)}" target="_blank" rel="noopener">📍 ${googleMapsLabel()} ↗</a>
         </div>
-      `;
-
-      marker.bindPopup(popupContent);
+      `);
       marker.addTo(locationsLayerGroup);
 
       locationMarkers[loc.id] = marker;
@@ -1733,11 +1846,76 @@
   // =========================================================================
   // Live iNaturalist Observations
   // =========================================================================
+  function renderInatMarkers(results) {
+    if (!inatLayerGroup) return;
+    inatLayerGroup.clearLayers();
+
+    results.forEach(obs => {
+      if (!obs.geojson || !obs.geojson.coordinates) return;
+
+      const lng = obs.geojson.coordinates[0];
+      const lat = obs.geojson.coordinates[1];
+      const rawPhoto = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
+      const photoUrl = safeHttpUrl(rawPhoto);
+      const obsUri = safeHttpUrl(obs.uri) || 'https://www.inaturalist.org/';
+      const spName = obs.taxon ? obs.taxon.name : 'Plantae';
+      const commonName = obs.taxon && obs.taxon.preferred_common_name ? obs.taxon.preferred_common_name : spName;
+      const observer = obs.user ? obs.user.login : 'iNaturalist';
+      const obsDate = obs.observed_on || '—';
+      const placeGuess = obs.place_guess || 'Portugal';
+
+      const inatIcon = L.divIcon({
+        html: `
+              <div class="inat-pin-dot">
+                <span>📷</span>
+              </div>
+            `,
+        className: 'inat-div-marker',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+        popupAnchor: [0, -12]
+      });
+
+      const inatMarker = L.marker([lat, lng], { icon: inatIcon });
+      inatMarker.bindPopup(() => `
+            <div style="width: 220px; font-size: 0.78rem;">
+              ${photoUrl ? `<img src="${escapeHtml(photoUrl)}" loading="lazy" decoding="async" style="width: 100%; height: 130px; object-fit: cover; border-radius: 6px; margin-bottom: 6px;" alt="${escapeHtml(spName)}">` : ''}
+              <div style="font-weight: 700; color: #f4ede4; font-size: 0.88rem;">${escapeHtml(commonName)}</div>
+              <div style="font-style: italic; color: #9eb5aa; font-size: 0.72rem; margin-bottom: 4px;">${escapeHtml(spName)}</div>
+              <div style="color: #d8f3dc; font-size: 0.72rem;">📍 ${escapeHtml(placeGuess)}</div>
+              <div style="color: #6b8277; font-size: 0.68rem; margin-top: 4px;">👤 @${escapeHtml(observer)} • 🗓️ ${escapeHtml(obsDate)}</div>
+              <a href="${escapeHtml(obsUri)}" target="_blank" rel="noopener" style="display: inline-block; margin-top: 6px; font-size: 0.72rem; color: #f59e0b; font-weight: 600;">
+                ${t3('Открыть в iNaturalist ↗', 'Ver no iNaturalist ↗', 'View on iNaturalist ↗')}
+              </a>
+            </div>
+          `);
+      inatMarker.addTo(inatLayerGroup);
+    });
+
+    inatLastCount = results.length;
+    updateInatStatusLabel();
+  }
+
   function loadInatObservations() {
     if (!map || !inatLayerGroup || !state.inatLiveEnabled || state.mapMode === 'minerals') return;
 
     if (inatMapAbort) { inatMapAbort.abort(); inatMapAbort = null; }
     const reqId = ++inatMapReqId;
+
+    let taxonParam = '50868,121763,82689,82723,54227,1520309,56037,56038';
+    if (state.specificSpecies !== 'all') {
+      const selectedSp = DATA.getSpeciesById(state.specificSpecies);
+      if (selectedSp && selectedSp.inatTaxonId) {
+        taxonParam = String(selectedSp.inatTaxonId);
+      }
+    }
+
+    const cached = inatMapCache.get(taxonParam);
+    if (cached && (Date.now() - cached.ts) < INAT_CACHE_TTL_MS) {
+      renderInatMarkers(cached.results);
+      return;
+    }
+
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     inatMapAbort = ctrl;
 
@@ -1748,17 +1926,10 @@
       inatStatusText.textContent = 'iNat: …';
     }
 
-    let taxonParam = '50868,121763,82689,82723,54227,1520309,56037,56038';
-    if (state.specificSpecies !== 'all') {
-      const selectedSp = DATA.getSpeciesById(state.specificSpecies);
-      if (selectedSp && selectedSp.inatTaxonId) {
-        taxonParam = String(selectedSp.inatTaxonId);
-      }
-    }
-
     const inatUrl =
-      `https://api.inaturalist.org/v1/observations?place_id=7122&` +
-      `taxon_id=${encodeURIComponent(taxonParam)}&quality_grade=research&photos=true&per_page=45&order_by=observed_on`;
+      `https://api.inaturalist.org/v2/observations?place_id=7122&` +
+      `taxon_id=${encodeURIComponent(taxonParam)}&quality_grade=research&photos=true&per_page=45&order_by=observed_on&` +
+      `fields=(geojson:!t,observed_on:!t,place_guess:!t,uri:!t,photos:(url:!t),taxon:(name:!t,preferred_common_name:!t),user:(login:!t))`;
 
     fetch(inatUrl, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
@@ -1766,55 +1937,8 @@
         if (reqId !== inatMapReqId || !state.inatLiveEnabled || state.mapMode === 'minerals') return;
         if (!data || !data.results) return;
 
-        inatLayerGroup.clearLayers();
-
-        data.results.forEach(obs => {
-          if (!obs.geojson || !obs.geojson.coordinates) return;
-
-          const lng = obs.geojson.coordinates[0];
-          const lat = obs.geojson.coordinates[1];
-          const rawPhoto = obs.photos && obs.photos[0] ? obs.photos[0].url.replace('square', 'medium') : '';
-          const photoUrl = safeHttpUrl(rawPhoto);
-          const obsUri = safeHttpUrl(obs.uri) || 'https://www.inaturalist.org/';
-          const spName = obs.taxon ? obs.taxon.name : 'Plantae';
-          const commonName = obs.taxon && obs.taxon.preferred_common_name ? obs.taxon.preferred_common_name : spName;
-          const observer = obs.user ? obs.user.login : 'iNaturalist';
-          const obsDate = obs.observed_on || '—';
-          const placeGuess = obs.place_guess || 'Portugal';
-
-          const inatIcon = L.divIcon({
-            html: `
-              <div class="inat-pin-dot">
-                <span>📷</span>
-              </div>
-            `,
-            className: 'inat-div-marker',
-            iconSize: [0, 0],
-            iconAnchor: [0, 0],
-            popupAnchor: [0, -12]
-          });
-
-          const inatMarker = L.marker([lat, lng], { icon: inatIcon });
-
-          const popupHtml = `
-            <div style="width: 220px; font-size: 0.78rem;">
-              ${photoUrl ? `<img src="${escapeHtml(photoUrl)}" style="width: 100%; height: 130px; object-fit: cover; border-radius: 6px; margin-bottom: 6px;" alt="${escapeHtml(spName)}">` : ''}
-              <div style="font-weight: 700; color: #f4ede4; font-size: 0.88rem;">${escapeHtml(commonName)}</div>
-              <div style="font-style: italic; color: #9eb5aa; font-size: 0.72rem; margin-bottom: 4px;">${escapeHtml(spName)}</div>
-              <div style="color: #d8f3dc; font-size: 0.72rem;">📍 ${escapeHtml(placeGuess)}</div>
-              <div style="color: #6b8277; font-size: 0.68rem; margin-top: 4px;">👤 @${escapeHtml(observer)} • 🗓️ ${escapeHtml(obsDate)}</div>
-              <a href="${escapeHtml(obsUri)}" target="_blank" rel="noopener" style="display: inline-block; margin-top: 6px; font-size: 0.72rem; color: #f59e0b; font-weight: 600;">
-                ${t3('Открыть в iNaturalist ↗', 'Ver no iNaturalist ↗', 'View on iNaturalist ↗')}
-              </a>
-            </div>
-          `;
-
-          inatMarker.bindPopup(popupHtml);
-          inatMarker.addTo(inatLayerGroup);
-        });
-
-        inatLastCount = data.results.length;
-        updateInatStatusLabel();
+        inatMapCache.set(taxonParam, { ts: Date.now(), results: data.results });
+        renderInatMarkers(data.results);
       })
       .catch(err => {
         if (err && err.name === 'AbortError') return;
@@ -1834,6 +1958,12 @@
 
     if (countBadge) countBadge.textContent = locations.length;
     if (!container) return;
+
+    if (state.activeTab !== 'locations') {
+      sidebarTabDirty.locations = true;
+      return;
+    }
+    sidebarTabDirty.locations = false;
 
     if (locations.length === 0) {
       container.innerHTML = `
@@ -1885,6 +2015,12 @@
 
     if (countBadge) countBadge.textContent = speciesList.length;
     if (!container) return;
+
+    if (state.activeTab !== 'species') {
+      sidebarTabDirty.species = true;
+      return;
+    }
+    sidebarTabDirty.species = false;
 
     if (speciesList.length === 0) {
       container.innerHTML = `
@@ -1944,6 +2080,12 @@
   function renderStatsPanel() {
     const container = document.getElementById('stats-content');
     if (!container) return;
+
+    if (state.activeTab !== 'stats') {
+      sidebarTabDirty.stats = true;
+      return;
+    }
+    sidebarTabDirty.stats = false;
 
     const stats = DATA.regionalStats;
     const s = UI_STRINGS[state.lang];
@@ -2236,6 +2378,7 @@
       const clearMinBtn = document.getElementById('btn-clear-min-search');
       if (searchEl) searchEl.value = '';
       if (clearMinBtn) clearMinBtn.classList.add('hidden');
+      if (!mineralsDataLoaded) return;
       renderMineralsPanel({ skipList: true });
       renderAreasLayer();
       refreshMinerals();
@@ -2550,7 +2693,7 @@
       </div>
     `;
 
-    const url = `https://api.inaturalist.org/v1/observations?lat=${lat}&lng=${lng}&radius=25&quality_grade=research&photos=true&per_page=6&order_by=observed_on`;
+    const url = `https://api.inaturalist.org/v2/observations?lat=${lat}&lng=${lng}&radius=25&quality_grade=research&photos=true&per_page=6&order_by=observed_on&fields=(uri:!t,photos:(url:!t),taxon:(name:!t,preferred_common_name:!t))`;
 
     fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
@@ -2572,7 +2715,7 @@
           const name = obs.taxon ? (obs.taxon.preferred_common_name || obs.taxon.name) : 'Planta';
           return `
             <a href="${escapeHtml(uri)}" target="_blank" rel="noopener" class="inat-photo-card" title="${escapeHtml(name)}">
-              ${photo ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name)}">` : ''}
+              ${photo ? `<img src="${escapeHtml(photo)}" loading="lazy" decoding="async" alt="${escapeHtml(name)}">` : ''}
               <div class="inat-photo-caption">${escapeHtml(name)}</div>
             </a>
           `;
@@ -2605,7 +2748,7 @@
       </div>
     `;
 
-    const url = `https://api.inaturalist.org/v1/observations?place_id=7122&taxon_id=${encodeURIComponent(taxonId)}&quality_grade=research&photos=true&per_page=6&order_by=observed_on`;
+    const url = `https://api.inaturalist.org/v2/observations?place_id=7122&taxon_id=${encodeURIComponent(taxonId)}&quality_grade=research&photos=true&per_page=6&order_by=observed_on&fields=(uri:!t,place_guess:!t,photos:(url:!t))`;
 
     fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(res => res.json())
@@ -2627,7 +2770,7 @@
           const place = obs.place_guess || 'Portugal';
           return `
             <a href="${escapeHtml(uri)}" target="_blank" rel="noopener" class="inat-photo-card" title="${escapeHtml(place)}">
-              ${photo ? `<img src="${escapeHtml(photo)}" alt="iNaturalist">` : ''}
+              ${photo ? `<img src="${escapeHtml(photo)}" loading="lazy" decoding="async" alt="iNaturalist">` : ''}
               <div class="inat-photo-caption">📍 ${escapeHtml(place)}</div>
             </a>
           `;
@@ -3285,10 +3428,60 @@
   // Data: geo-data.js snapshot (scripts/fetch-geodata.mjs) of LNEG SIORMINP mineral
   // occurrences (CC BY 4.0) and OpenStreetMap caves / mines (ODbL).
   // =========================================================================
-  const GEO = window.FLORESTAS_GEO || { minerals: [], sites: [] };
+  let GEO = window.FLORESTAS_GEO || { minerals: [], sites: [] };
   // LNEG shapefile import (scripts/import-lneg-shapefiles.mjs): potential-area polygons + MCE caves
-  const GEO_AREAS = window.FLORESTAS_GEO_AREAS || { areas: { type: 'FeatureCollection', features: [] }, mceCaves: [] };
-  const ALL_SITES = GEO.sites.concat(GEO_AREAS.mceCaves || []);
+  let GEO_AREAS = window.FLORESTAS_GEO_AREAS || { areas: { type: 'FeatureCollection', features: [] }, mceCaves: [] };
+  let ALL_SITES = (GEO.sites || []).concat(GEO_AREAS.mceCaves || []);
+  let mineralsDataLoaded = !!(window.FLORESTAS_GEO && window.FLORESTAS_GEO_AREAS);
+  let mineralsLoadPromise = null;
+
+  function loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[data-lazy-src="${src}"]`);
+      if (existing) {
+        if (existing.getAttribute('data-loaded') === 'true') {
+          resolve();
+        } else {
+          existing.addEventListener('load', () => resolve(), { once: true });
+          existing.addEventListener('error', () => reject(new Error(`Failed to load ${src}`)), { once: true });
+        }
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.setAttribute('data-lazy-src', src);
+      script.onload = () => {
+        script.setAttribute('data-loaded', 'true');
+        resolve();
+      };
+      script.onerror = () => {
+        script.remove();
+        reject(new Error(`Failed to load ${src}`));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function ensureMineralsData() {
+    if (mineralsDataLoaded) return Promise.resolve();
+    if (mineralsLoadPromise) return mineralsLoadPromise;
+    const tasks = [];
+    if (!window.FLORESTAS_GEO) tasks.push(loadScriptOnce('geo-data.js'));
+    if (!window.FLORESTAS_GEO_AREAS) tasks.push(loadScriptOnce('geo-areas.js'));
+    mineralsLoadPromise = Promise.all(tasks)
+      .then(() => {
+        GEO = window.FLORESTAS_GEO || { minerals: [], sites: [] };
+        GEO_AREAS = window.FLORESTAS_GEO_AREAS || { areas: { type: 'FeatureCollection', features: [] }, mceCaves: [] };
+        ALL_SITES = (GEO.sites || []).concat(GEO_AREAS.mceCaves || []);
+        mineralsDataLoaded = true;
+      })
+      .catch(err => {
+        mineralsLoadPromise = null;
+        throw err;
+      });
+    return mineralsLoadPromise;
+  }
 
   // LNEG 2022 "Áreas potenciais de recursos minerais", one layer per commodity group
   const AREA_GROUPS = {
@@ -3538,7 +3731,9 @@
       safety: 'Заброшенные шахты и пещеры опасны: обвалы, вертикальные стволы, газы. Не входите без снаряжения и разрешения.',
       explTitle: n => `Минералы, пещеры и шахты: ${n} объектов`,
       explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} рудопроявлений критического сырья (LNEG CRM2023 / SIORMINP, снимок ${d1}), ${cm} пещер и карстовых шахт LNEG MCE, ${c} пещер OSM, ${mi} шахт и ${ab} заброшенных выработок (снимок OSM ${d2}). Лесные полигоны DGT скрыты.`,
-      source: (d1, d2) => `Источники: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © участники OpenStreetMap (ODbL, ${d2}). OSM неполон: отсутствие точки не означает отсутствие объекта.`
+      source: (d1, d2) => `Источники: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © участники OpenStreetMap (ODbL, ${d2}). OSM неполон: отсутствие точки не означает отсутствие объекта.`,
+      loading: 'Загрузка данных о минералах...',
+      loadError: 'Не удалось загрузить данные о минералах.'
     },
     pt: {
       forests: 'Florestas', minerals: 'Minerais', tabFilters: 'Filtros', areasAll: 'Todas', areasNone: 'Ocultar', layers: 'Camadas', groups: 'Substâncias', classTitle: 'Classe UE', genesis: 'Génese', substance: 'Substância',
@@ -3554,7 +3749,9 @@
       safety: 'Minas abandonadas e grutas são perigosas: derrocadas, poços verticais, gases. Não entre sem equipamento e autorização.',
       explTitle: n => `Minerais, grutas e minas: ${n} locais`,
       explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} ocorrências minerais de matérias-primas críticas (LNEG CRM2023 / SIORMINP, recolha ${d1}), ${cm} grutas/algares LNEG MCE, ${c} grutas OSM, ${mi} minas e ${ab} minas abandonadas (recolha OSM ${d2}). Polígonos florestais DGT ocultos.`,
-      source: (d1, d2) => `Fontes: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © contribuidores OpenStreetMap (ODbL, ${d2}). O OSM é incompleto: a ausência de um ponto não significa ausência do local.`
+      source: (d1, d2) => `Fontes: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © contribuidores OpenStreetMap (ODbL, ${d2}). O OSM é incompleto: a ausência de um ponto não significa ausência do local.`,
+      loading: 'A carregar dados de minerais...',
+      loadError: 'Não foi possível carregar os dados de minerais.'
     },
     en: {
       forests: 'Forests', minerals: 'Minerals', tabFilters: 'Filters', areasAll: 'All', areasNone: 'Hide', layers: 'Layers', groups: 'Substances', classTitle: 'EU raw-material class', genesis: 'Genesis', substance: 'Substance',
@@ -3570,7 +3767,9 @@
       safety: 'Abandoned mines and caves are dangerous: collapses, vertical shafts, bad air. Do not enter without equipment and permission.',
       explTitle: n => `Minerals, caves & mines: ${n} sites`,
       explDesc: (m, c, cm, mi, ab, d1, d2) => `${m} mineral occurrences of critical raw materials (LNEG CRM2023 / SIORMINP, snapshot ${d1}), ${cm} LNEG MCE caves/shafts, ${c} OSM caves, ${mi} mines and ${ab} abandoned mines (OSM snapshot ${d2}). DGT forest polygons hidden.`,
-      source: (d1, d2) => `Sources: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © OpenStreetMap contributors (ODbL, ${d2}). OSM is incomplete: a missing point does not mean a missing site.`
+      source: (d1, d2) => `Sources: LNEG — CRM2023 / SIORMINP (CC BY 4.0, ${d1}); © OpenStreetMap contributors (ODbL, ${d2}). OSM is incomplete: a missing point does not mean a missing site.`,
+      loading: 'Loading minerals data...',
+      loadError: 'Failed to load minerals data.'
     }
   };
 
@@ -4330,27 +4529,70 @@
     const minHead = document.getElementById('minerals-sticky-head');
     if (minHead) minHead.classList.toggle('hidden', !isMin);
 
-    const forestLayers = [wmsLayer, cpvLayer, locationsLayerGroup, inatLayerGroup, highlightParcelLayer].filter(Boolean);
+    const allForestLayers = [cosOverviewLayer, wmsLayer, cpvLayer, locationsLayerGroup, inatLayerGroup, highlightParcelLayer].filter(Boolean);
+    const nonWmsForestLayers = [locationsLayerGroup, inatLayerGroup, highlightParcelLayer].filter(Boolean);
     if (isMin) {
       if (inatMapAbort) { inatMapAbort.abort(); inatMapAbort = null; }
       inatMapReqId++;
       if (parcelAbort) { parcelAbort.abort(); parcelAbort = null; }
       parcelReqId++;
-      forestLayers.forEach(l => map.removeLayer(l));
+      setWmsLoadingState(false);
+      allForestLayers.forEach(l => {
+        if (map.hasLayer(l)) map.removeLayer(l);
+      });
       const inspector = document.getElementById('parcel-inspector');
       if (inspector) inspector.classList.add('hidden');
-      renderMineralsPanel({ skipList: true });
       setMineralsTab(state.minerals.activeTab || 'filters', { keepSheet: true });
-      renderAreasLayer();
-      renderGeoLayer();
-      geoLayerGroup.addTo(map);
-      renderMineralsList();
-      updateMineralsExplainer();
+
+      if (mineralsDataLoaded) {
+        renderMineralsPanel({ skipList: true });
+        renderAreasLayer();
+        renderGeoLayer();
+        geoLayerGroup.addTo(map);
+        renderMineralsList();
+        updateMineralsExplainer();
+      } else {
+        const s = MIN_STRINGS[state.lang];
+        const explTitle = document.getElementById('explainer-title');
+        const explBadge = document.getElementById('explainer-badge');
+        const explDesc = document.getElementById('explainer-desc');
+        const explIcon = document.getElementById('explainer-icon');
+        if (explIcon) explIcon.textContent = '💎';
+        if (explTitle) explTitle.textContent = s.loading;
+        if (explBadge) explBadge.textContent = 'LNEG · OSM';
+        if (explDesc) explDesc.textContent = '';
+        const listEl = document.getElementById('list-minerals');
+        if (listEl) {
+          listEl.innerHTML = `<div class="list-placeholder"><div class="spinner-sm"></div><p>${escapeHtml(s.loading)}</p></div>`;
+        }
+        ensureMineralsData()
+          .then(() => {
+            if (state.mapMode !== 'minerals') return;
+            renderMineralsPanel({ skipList: true });
+            renderAreasLayer();
+            renderGeoLayer();
+            geoLayerGroup.addTo(map);
+            renderMineralsList();
+            updateMineralsExplainer();
+            measureSheetPeek();
+          })
+          .catch(err => {
+            console.warn('Failed to load minerals datasets:', err);
+            if (state.mapMode !== 'minerals') return;
+            const cur = MIN_STRINGS[state.lang];
+            const tEl = document.getElementById('explainer-title');
+            const lEl = document.getElementById('list-minerals');
+            if (tEl) tEl.textContent = cur.loadError;
+            if (lEl) lEl.innerHTML = `<div class="list-placeholder"><p>${escapeHtml(cur.loadError)}</p></div>`;
+          });
+      }
     } else {
-      if (geoLayerGroup) map.removeLayer(geoLayerGroup);
-      if (areasLayer) map.removeLayer(areasLayer);
+      if (geoLayerGroup && map.hasLayer(geoLayerGroup)) map.removeLayer(geoLayerGroup);
+      if (areasLayer && map.hasLayer(areasLayer)) map.removeLayer(areasLayer);
       if (geoRenderer && map.hasLayer(geoRenderer)) map.removeLayer(geoRenderer);
-      forestLayers.forEach(l => l.addTo(map));
+      nonWmsForestLayers.forEach(l => {
+        if (!map.hasLayer(l)) l.addTo(map);
+      });
       updateWmsLayer();
       updateCpvLayer();
       updateActiveLayerExplainer();
@@ -4463,6 +4705,11 @@
     if (f) f.textContent = s.forests;
     if (m) m.textContent = s.minerals;
     if (state.mapMode === 'minerals') {
+      if (!mineralsDataLoaded) {
+        const explTitle = document.getElementById('explainer-title');
+        if (explTitle) explTitle.textContent = s.loading;
+        return;
+      }
       renderMineralsPanel();
       if (geoLayerGroup) geoLayerGroup.eachLayer(l => l.isPopupOpen() && l.closePopup());
       if (areasLayer) areasLayer.eachLayer(l => l.isPopupOpen() && l.closePopup());
@@ -4841,6 +5088,7 @@
         const pct = parseInt(e.target.value, 10);
         state.wmsOpacity = Math.max(0.2, Math.min(1, pct / 100));
         if (valOpacity) valOpacity.textContent = `${pct}%`;
+        if (cosOverviewLayer) cosOverviewLayer.setOpacity(state.wmsOpacity);
         if (wmsLayer) wmsLayer.setOpacity(state.wmsOpacity);
         updateFilterBadges();
       });
@@ -4990,12 +5238,13 @@
       [listLoc, listSp, panelSt].forEach(p => p && p.classList.add('hidden'));
       if (key === 'locations') {
         if (listLoc) listLoc.classList.remove('hidden');
+        if (sidebarTabDirty.locations) renderLocationsList(getFilteredLocations());
       } else if (key === 'species') {
         if (listSp) listSp.classList.remove('hidden');
-        renderSpeciesList(getFilteredSpecies());
+        if (sidebarTabDirty.species) renderSpeciesList(getFilteredSpecies());
       } else if (key === 'stats') {
         if (panelSt) panelSt.classList.remove('hidden');
-        renderStatsPanel();
+        if (sidebarTabDirty.stats) renderStatsPanel();
       }
 
       const scroller = document.querySelector('#sidebar .sidebar-scrollable');
@@ -5183,7 +5432,6 @@
     updateLanguage(state.lang);
     updateMineralsLanguage();
     syncFilterButtons();
-    updateFilterBadges();
     measureSheetPeek();
   }
 

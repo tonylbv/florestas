@@ -46,8 +46,10 @@ Florestas/
 ├── data.js          # Authoritative dataset (sources, species, locations, stats, COS dictionary)
 ├── app.js           # State machine, Leaflet map management, CQL filters, events, inspector
 ├── cos-dict.json    # Reference export of all 101 DGT COS Level 4 classes with translations
-├── geo-data.js      # GENERATED snapshot for Minerals mode (window.FLORESTAS_GEO) — do not hand-edit
-├── geo-areas.js     # GENERATED from LNEG shapefiles: potential areas + MCE caves (window.FLORESTAS_GEO_AREAS)
+├── cos-overview.png # GENERATED zoom-8 snapshot of DGT COS 2025v1 forest cover for instant low-zoom display
+├── geo-data.js      # GENERATED snapshot for Minerals mode (window.FLORESTAS_GEO, lazy-loaded) — do not hand-edit
+├── geo-areas.js     # GENERATED from LNEG shapefiles: potential areas + MCE caves (window.FLORESTAS_GEO_AREAS, lazy-loaded)
+├── scripts/fetch-cos-overview.mjs  # Regenerates cos-overview.png from live DGT GeoServer WMS
 ├── scripts/fetch-geodata.mjs  # Regenerates geo-data.js from LNEG + OpenStreetMap
 ├── scripts/import-lneg-shapefiles.mjs  # Builds geo-areas.js from downloaded LNEG zips
 ├── package.json     # devDependencies for the scripts only (the site itself has none)
@@ -81,7 +83,7 @@ Florestas/
     - `.map-zoom-far` (`zoom <= 7`): Markers become sleek 24px circular pins showing emoji only (`.marker-pill-name` and `.marker-pill-event` set to `display: none !important;`). Hover triggers `.custom-leaflet-tooltip`. iNaturalist markers shrink to 10px dots.
     - `.map-zoom-mid` (`zoom 8–9`): Displays emoji + short location name.
     - `.map-zoom-close` (`zoom >= 10`): Displays full badge with event details and elevation.
-  - `.active-layer-explainer`: Glassmorphic floating card with amber/emerald accent borders, responsive positioning, and warning mode styles (`.warning-mode`).
+  - `.active-layer-explainer`: Glassmorphic floating card with amber/emerald accent borders, responsive positioning, warning mode styles (`.warning-mode`), and subtle WMS loading shimmer (`.wms-loading`).
   - Inspector badges: `.inspector-badge.badge-forest` (emerald) vs `.inspector-badge.badge-nonforest` (amber).
 
 - **`data.js`**:
@@ -98,17 +100,18 @@ Florestas/
 - **`app.js`**:
   - State machine: `state.lang`, `state.month`, `state.decade`, `state.forestTypes` (Set), `state.phenoStates` (Set), `state.specificSpecies`, `state.wmsEnabled`, `state.markersVisible`, `state.inspectedParcel`.
   - Base maps: Esri World Dark Gray Canvas (default), Esri World Topographic Map (`World_Topo_Map`), and Esri Satellite (`World_Imagery`) — all 100% free, keyless, watermark-free, and compatible with `file:///` (do NOT use `tile.openstreetmap.org`, as OSM blocks `file:///` requests lacking an HTTP `Referer` header with HTTP 403).
-  - DGT WMS integration: Real-time `setParams({ CQL_FILTER: cql, _t: Date.now() })` cache-busting.
+  - DGT WMS integration: Hybrid low-zoom overview + live WMS. For the unfiltered default "all forests" view at `zoom <= 8`, the app displays the official DGT COS 2025v1 snapshot (`cos-overview.png`, regenerated via `npm run fetch:cos`) for instant loading. At `zoom >= 9`, for any filtered/species view, and on every click-to-inspect `GetFeatureInfo`, it queries live DGT GeoServer WMS (`image/png8`, bounded to mainland Portugal, `updateWhenIdle: true`, only calling `setParams` when `CQL_FILTER` changes, without `_t` cache-busting).
   - Filter model: forest-type and phenology chips are multi-select — OR inside a group, AND between groups. The WMS CQL is the intersection of the two COS code sets (`getActiveCodeSet()`); an empty intersection must show `NONE` with an explanation, never fall back to unfiltered polygons. Picking a single species overrides and clears the chips. `#filter-summary` states what is on the map.
   - `onMapClick(e)`: Issues WMS `GetFeatureInfo` in EPSG:4326/JSON to DGT GeoServer; extracts polygon GeoJSON and highlights it on map (`highlightParcelLayer`); resolves N4 code via `getParcelTranslation` and renders parcel in inspector.
   - Real-time active layer explainer updater (`updateActiveLayerExplainer()`).
+  - Hidden sidebar tabs (*Locais*, *Espécies*, *IFN6*) are lazy-rendered on demand while keeping count badges current; Minerals scripts (`geo-data.js`, `geo-areas.js`) are lazy-loaded via dynamic `<script>` injection on first switch to Minerals mode (compatible with `file:///`).
   - Public interface exported on `window.florestasApp`.
 
 ---
 
 ## 3b. Minerals Mode (Forests ⇄ Minerals switch)
 
-The header switch (`.map-mode-btn`, `setMapMode()` in app.js) swaps the forest layers (DGT WMS, location markers, iNaturalist, parcel inspector) for a minerals view drawn from `geo-data.js`:
+The header switch (`.map-mode-btn`, `setMapMode()` in app.js) swaps the forest layers (DGT WMS, location markers, iNaturalist, parcel inspector) for a minerals view whose datasets (`geo-data.js`, `geo-areas.js`) are lazy-loaded on first switch to Minerals mode:
 
 - **Mineral occurrences** — LNEG **CRM2023** "Depósitos de Matérias-Primas Críticas" (`https://sig.lneg.pt/server/rest/services/CRM2023/MapServer`, point layers 7 = critical, 6 = critical & strategic, 5 = strategic), built from SIORMINP records, CC BY 4.0. Fields kept: name, SIORMINP id, substances (element symbols / PT mineral names), size class, genesis, SIORMINP record link. It covers EU critical/strategic raw materials only — say so in the UI. The full SIORMINP service (`OcorrenciasMinerais/MapServer`, 9 commodity-group layers, with municipality/district) is the preferred upgrade, but its query endpoint was timing out on 2026-10-16.
 - Raw attribute values are translated through `MIN_VALUE_I18N` in app.js (pt = LNEG original wording); add new values there when a refresh introduces them.
